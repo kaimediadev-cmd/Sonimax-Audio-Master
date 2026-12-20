@@ -23,9 +23,9 @@ using BluetrumTools;
 [assembly: AssemblyCopyright("Copyright © 2026 SoniMax Audio Technology. All rights reserved.")]
 [assembly: AssemblyTrademark("SoniMax Audio Master™")]
 [assembly: AssemblyCulture("")]
-[assembly: AssemblyVersion("2026.3.3.0")]
-[assembly: AssemblyFileVersion("2026.3.3.0")]
-[assembly: AssemblyInformationalVersion("2026.3.3 Enterprise")]
+[assembly: AssemblyVersion("2026.3.3.1")]
+[assembly: AssemblyFileVersion("2026.3.3.1")]
+[assembly: AssemblyInformationalVersion("2026.3.3.1 Enterprise")]
 
 namespace SoniMaxAudioMaster
 {
@@ -1283,7 +1283,7 @@ namespace SoniMaxAudioMaster
     // ==================== HỆ THỐNG CẬP NHẬT TỰ ĐỘNG GITHUB / SERVER ====================
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "2026.3.3";
+        public const string CurrentVersion = "2026.3.3.1";
         public const string GitHubRawUpdateUrl = "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/version.json";
         public const string ServerUpdateUrl = "https://sonimax-auth-api.kaimedia-dev.workers.dev/api?action=check_update";
 
@@ -1809,7 +1809,7 @@ namespace SoniMaxAudioMaster
                 }
 
                 // Chân trang phiên bản & bản quyền
-                g.DrawString("v2026.3.3 Enterprise  •  SoniMax Guard Native Active", fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), 28, 304);
+                g.DrawString("v2026.3.3.1 Enterprise  •  SoniMax Guard Native Active", fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), 28, 304);
                 string copy = "© 2026 SoniMax Audio Technology";
                 SizeF cSize = g.MeasureString(copy, fFoot);
                 g.DrawString(copy, fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), this.Width - 28 - cSize.Width, 304);

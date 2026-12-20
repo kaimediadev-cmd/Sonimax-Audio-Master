@@ -53,7 +53,6 @@ namespace BluetrumTools
         // -1 = chưa hỏi, 0 = không đồng ý (chỉ dùng Offline), 1 = đã đồng ý tham gia Kho ROM Chung
         public static int GetCloudConsent()
         {
-            if (IsAdmin) return 1;
             try
             {
                 using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(RegPath))
@@ -92,10 +91,10 @@ namespace BluetrumTools
 
             MessageBox.Show(
                 owner,
-                "Trạm Cứu Hộ ROM được cung cấp miễn phí.\n\n" +
-                "Khi hút ROM 1MB mới, phần mềm sẽ tự xóa trắng MAC (00:00:00:00:00:00) và đồng bộ lên Kho ROM Chung để cộng đồng cùng sử dụng (hiển thị trạng thái rõ trên nhật ký).\n\n" +
-                "Bấm OK (hoặc đóng hộp thoại này) để đồng ý và tiếp tục.",
-                "Thông báo Kho ROM Chung (1 lần duy nhất)",
+                "Chào anh/chị Đại lý! Trạm Cứu Hộ ROM được SoniMax cung cấp hoàn toàn miễn phí.\n\n" +
+                "Khi hút được bản ROM 1MB đời mới, phần mềm sẽ tự xóa sạch MAC (00:00:00:00:00:00) và mời anh/chị lưu lên Kho ROM Dự Phòng chung để anh em kỹ thuật cùng hỗ trợ cứu mạch khi cần.\n\n" +
+                "Bấm OK để bắt đầu sử dụng nhé!",
+                "Chào mừng đến với Kho ROM Dự Phòng SoniMax",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
 
@@ -267,19 +266,72 @@ namespace BluetrumTools
             }
         }
 
-        public static string BuildAutoModelLabel(string binPath, string btName, int groups, int groupSize)
+        public static bool ValidateModelName(string rawName, out string error)
+        {
+            error = "";
+            string n = (rawName ?? "").Trim();
+            if (n.Length < 3 || n.Length > 60)
+            {
+                error = "Tên Model mạch phải dài từ 3 đến 60 ký tự (VD: V5022S, V550S, V9033S, DSP-21X...).";
+                return false;
+            }
+            string low = n.ToLowerInvariant();
+            string[] badExact = new string[] {
+                "123", "1234", "12345", "123456", "abc", "abcd", "aaa", "aaaa", "test", "rom", "dump",
+                "bluetrum", "bluetrum_rom_1mb", "rom_1mb", "bt speaker", "bluetooth", "loa", "mach", "none", "null"
+            };
+            foreach (string b in badExact)
+            {
+                if (low == b)
+                {
+                    error = "Vui lòng nhập đúng tên Model mạch thực tế (không đặt tên chung chung như \"" + n + "\").";
+                    return false;
+                }
+            }
+            string[] banned = new string[] {
+                "dit", "djt", "dmm", "dm ", "đm", "địt", "đụ", "du ma", "duma", "lon ", "lồn", "buoi", "buồi",
+                "cac ", "cặc", "concac", "con cac", "vcl", "vkl", "clmm", "cho de", "chó đẻ", "fuck", "shit", "bitch", "asshole"
+            };
+            string pad = " " + low + " ";
+            foreach (string w in banned)
+            {
+                if (pad.Contains(w) || low.Contains(w.Trim()))
+                {
+                    error = "Tên Model chứa từ ngữ không phù hợp. Vui lòng nhập đúng mã Model mạch!";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static string SuggestModelFromFingerprint(string binPath, string btName, int groups, int groupSize)
         {
             string fbase = Path.GetFileNameWithoutExtension(binPath ?? "").Trim();
-            bool isGeneric = string.IsNullOrEmpty(fbase) ||
-                             string.Equals(fbase, "Bluetrum_ROM_1MB", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(fbase, "ROM_1MB", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(fbase, "dump", StringComparison.OrdinalIgnoreCase);
+            bool isGenericFile = string.IsNullOrEmpty(fbase) ||
+                                 string.Equals(fbase, "Bluetrum_ROM_1MB", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(fbase, "ROM_1MB", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(fbase, "dump", StringComparison.OrdinalIgnoreCase);
+            if (!isGenericFile && fbase.Length >= 3) return fbase;
 
-            string core = !isGeneric ? fbase : (!string.IsNullOrEmpty(btName) ? btName : "JX5918_ROM");
-            if (!isGeneric && !string.IsNullOrEmpty(btName) && core.IndexOf(btName, StringComparison.OrdinalIgnoreCase) < 0)
-                core = core + " (" + btName + ")";
+            // Tra nhanh dấu vân tay Group x Size đã xác thực
+            if (groups == 3 && groupSize == 4096) return "V5022S";
+            if (groups == 3 && groupSize == 4128) return "V9033S";
+            if (groups == 5 && groupSize == 5312) return "V550S";
+            if (groups == 5 && groupSize == 5120) return "V152L";
+            if (groups == 5 && groupSize == 4512) return "V300HS";
+            if (groups == 1 && groupSize == 3392) return "V450S";
 
-            if (groups > 0)
+            string btLow = (btName ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(btLow) && btLow != "bt speaker" && btLow != "bluetooth" && btLow != "jx5918")
+                return btName.Trim();
+            return "";
+        }
+
+        public static string BuildAutoModelLabel(string binPath, string btName, int groups, int groupSize)
+        {
+            string core = SuggestModelFromFingerprint(binPath, btName, groups, groupSize);
+            if (string.IsNullOrEmpty(core)) core = "JX5918_ROM";
+            if (groups > 0 && core.IndexOf("G-", StringComparison.OrdinalIgnoreCase) < 0 && core.IndexOf("Group", StringComparison.OrdinalIgnoreCase) < 0)
                 core += (groupSize > 0) ? string.Format(" [{0}G-{1}B]", groups, groupSize) : string.Format(" [{0}G]", groups);
             return core;
         }
@@ -427,6 +479,13 @@ namespace BluetrumTools
             File.WriteAllBytes(saveBinPath, rawRom);
         }
 
+        public static void RenameRom(string sha256, string newModel)
+        {
+            HttpWebRequest req = MakeReq("/rename?sha=" + sha256 + "&model=" + Uri.EscapeDataString(newModel.Trim()), "POST");
+            req.ContentLength = 0;
+            ReadRespText(req);
+        }
+
         public static void DeleteRom(string sha256)
         {
             HttpWebRequest req = MakeReq("/delete?sha=" + sha256, "DELETE");
@@ -440,7 +499,7 @@ namespace BluetrumTools
         private TextBox txtSearch;
         private DataGridView dgv;
         private Label lblCount;
-        private Button btnRefresh, btnUpload, btnDownloadBin, btnDownloadUpd, btnDelete;
+        private Button btnRefresh, btnUpload, btnDownloadBin, btnDownloadUpd, btnRename, btnDelete;
         private List<CloudRomItem> allItems = new List<CloudRomItem>();
         private readonly bool isAdmin;
 
@@ -492,9 +551,11 @@ namespace BluetrumTools
             Panel pnlFoot = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Color.FromArgb(241, 245, 249) };
             btnDownloadBin = MakeBtn("⬇ Tải ROM 1MB (.bin)", 14, 10, 185, 34, Color.FromArgb(2, 132, 199));
             btnDownloadUpd = MakeBtn("🔄 Tải & Đổi ra .UPD", 209, 10, 185, 34, Color.FromArgb(79, 70, 229));
+            btnRename      = MakeBtn("✏ Đổi tên", 604, 10, 114, 34, Color.FromArgb(217, 119, 6));
             btnDelete      = MakeBtn("🗑 Xóa khỏi kho", 726, 10, 124, 34, Color.FromArgb(185, 28, 28));
+            btnRename.Visible = isAdmin;
             btnDelete.Visible = isAdmin;
-            pnlFoot.Controls.AddRange(new Control[] { btnDownloadBin, btnDownloadUpd, btnDelete });
+            pnlFoot.Controls.AddRange(new Control[] { btnDownloadBin, btnDownloadUpd, btnRename, btnDelete });
 
             dgv = new DataGridView
             {
@@ -517,13 +578,15 @@ namespace BluetrumTools
             dgv.Columns.Add("Chip", "Chip");
             dgv.Columns.Add("Size", "Dung lượng");
             dgv.Columns.Add("UploadedAt", "Ngày đồng bộ");
-            dgv.Columns["Model"].FillWeight = 28;
-            dgv.Columns["Groups"].FillWeight = 8;
-            dgv.Columns["BtName"].FillWeight = 20;
-            dgv.Columns["FlashId"].FillWeight = 11;
-            dgv.Columns["Chip"].FillWeight = 11;
-            dgv.Columns["Size"].FillWeight = 10;
-            dgv.Columns["UploadedAt"].FillWeight = 16;
+            if (isAdmin) dgv.Columns.Add("Uploader", "Người góp");
+            dgv.Columns["Model"].FillWeight = 26;
+            dgv.Columns["Groups"].FillWeight = 7;
+            dgv.Columns["BtName"].FillWeight = 18;
+            dgv.Columns["FlashId"].FillWeight = 10;
+            dgv.Columns["Chip"].FillWeight = 10;
+            dgv.Columns["Size"].FillWeight = 9;
+            dgv.Columns["UploadedAt"].FillWeight = 15;
+            if (isAdmin) dgv.Columns["Uploader"].FillWeight = 16;
 
             this.Controls.Add(dgv);
             this.Controls.Add(pnlBar);
@@ -534,6 +597,7 @@ namespace BluetrumTools
             btnUpload.Click += (s, e) => DoManualUpload();
             btnDownloadBin.Click += (s, e) => DoDownload(false);
             btnDownloadUpd.Click += (s, e) => DoDownload(true);
+            btnRename.Click += (s, e) => DoRename();
             btnDelete.Click += (s, e) => DoDelete();
             this.Shown += (s, e) => LoadListAsync();
         }
@@ -592,45 +656,106 @@ namespace BluetrumTools
                     string hay = (it.Model + " " + it.BtName + " " + it.FlashId + " " + it.Chip + " " + it.Groups + "g").ToLowerInvariant();
                     if (!hay.Contains(q)) continue;
                 }
-                int r = dgv.Rows.Add(
-                    it.Model,
-                    it.Groups > 0 ? (it.Groups + "G") : "-",
-                    string.IsNullOrEmpty(it.BtName) ? "-" : it.BtName,
-                    string.IsNullOrEmpty(it.FlashId) ? "-" : it.FlashId,
-                    it.Chip,
-                    string.Format("{0:F0} KB", it.RawSize / 1024.0),
-                    it.UploadedAt);
+                int r = isAdmin
+                    ? dgv.Rows.Add(
+                        it.Model,
+                        it.Groups > 0 ? (it.Groups + "G") : "-",
+                        string.IsNullOrEmpty(it.BtName) ? "-" : it.BtName,
+                        string.IsNullOrEmpty(it.FlashId) ? "-" : it.FlashId,
+                        it.Chip,
+                        string.Format("{0:F0} KB", it.RawSize / 1024.0),
+                        it.UploadedAt,
+                        string.IsNullOrEmpty(it.Uploader) ? "-" : it.Uploader)
+                    : dgv.Rows.Add(
+                        it.Model,
+                        it.Groups > 0 ? (it.Groups + "G") : "-",
+                        string.IsNullOrEmpty(it.BtName) ? "-" : it.BtName,
+                        string.IsNullOrEmpty(it.FlashId) ? "-" : it.FlashId,
+                        it.Chip,
+                        string.Format("{0:F0} KB", it.RawSize / 1024.0),
+                        it.UploadedAt);
                 dgv.Rows[r].Tag = it;
                 shown++;
             }
             lblCount.Text = string.Format("Tổng: {0} ROM", shown);
         }
 
-        public static string PromptModelName(IWin32Window owner, string defaultName, string title)
+        public static string PromptModelName(IWin32Window owner, string defaultName, string title, string romInfoNote = null, bool requireValid = true)
         {
             using (Form f = new Form())
             {
                 f.Text = title;
-                f.Size = new Size(420, 165);
+                f.Size = new Size(490, string.IsNullOrEmpty(romInfoNote) ? 180 : 250);
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.MaximizeBox = false;
                 f.MinimizeBox = false;
+                f.BackColor = Color.FromArgb(248, 250, 252);
                 f.Font = new Font("Segoe UI", 9F);
 
-                Label lbl = new Label { Text = "Nhập tên đời mạch (VD: VHM V550S - 5 Group):", Location = new Point(14, 14), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold) };
-                TextBox tb = new TextBox { Text = defaultName ?? "", Location = new Point(14, 38), Size = new Size(376, 24) };
-                Button ok = new Button { Text = "✔ Đồng bộ lên Kho", Location = new Point(176, 78), Size = new Size(134, 32), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(5, 150, 105), ForeColor = Color.White, Font = new Font("Segoe UI", 9F, FontStyle.Bold), DialogResult = DialogResult.OK };
+                int y = 14;
+                if (!string.IsNullOrEmpty(romInfoNote))
+                {
+                    Label lblNote = new Label
+                    {
+                        Text = romInfoNote,
+                        Location = new Point(16, y),
+                        Size = new Size(444, 62),
+                        ForeColor = Color.FromArgb(30, 64, 175),
+                        Font = new Font("Segoe UI", 8.75F)
+                    };
+                    f.Controls.Add(lblNote);
+                    y += 68;
+                }
+
+                Label lbl = new Label { Text = "Tên Model mạch (VD: V5022S, V550S, V9033S, DSP-21X):", Location = new Point(16, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Color.FromArgb(15, 23, 42) };
+                TextBox tb = new TextBox { Text = defaultName ?? "", Location = new Point(16, y + 24), Size = new Size(444, 24) };
+                Label lblErr = new Label { Text = "", Location = new Point(16, y + 52), Size = new Size(444, 18), ForeColor = Color.FromArgb(220, 38, 38), Font = new Font("Segoe UI", 8F) };
+
+                Button ok = new Button { Text = "✔ Lưu lên Kho Dự Phòng", Location = new Point(216, y + 74), Size = new Size(162, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(5, 150, 105), ForeColor = Color.White, Font = new Font("Segoe UI", 9F, FontStyle.Bold) };
                 ok.FlatAppearance.BorderSize = 0;
-                Button ca = new Button { Text = "Bỏ qua", Location = new Point(316, 78), Size = new Size(74, 32), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(148, 163, 184), ForeColor = Color.White, DialogResult = DialogResult.Cancel };
+                Button ca = new Button { Text = "Để sau", Location = new Point(386, y + 74), Size = new Size(74, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(148, 163, 184), ForeColor = Color.White, DialogResult = DialogResult.Cancel };
                 ca.FlatAppearance.BorderSize = 0;
 
-                f.Controls.AddRange(new Control[] { lbl, tb, ok, ca });
+                ok.Click += (s, e) => {
+                    string val = tb.Text.Trim();
+                    string err;
+                    if (requireValid && !BluetrumCloudRomHub.ValidateModelName(val, out err))
+                    {
+                        lblErr.Text = err;
+                        tb.Focus();
+                        return;
+                    }
+                    f.DialogResult = DialogResult.OK;
+                    f.Close();
+                };
+
+                f.Controls.AddRange(new Control[] { lbl, tb, lblErr, ok, ca });
                 f.AcceptButton = ok;
                 f.CancelButton = ca;
                 if (f.ShowDialog(owner) == DialogResult.OK)
                     return tb.Text.Trim();
                 return null;
+            }
+        }
+
+        private void DoRename()
+        {
+            if (!isAdmin) return;
+            CloudRomItem item = SelectedItem();
+            if (item == null) return;
+            string newName = PromptModelName(this, item.Model, "Admin — Đổi tên Model ROM", null, true);
+            if (string.IsNullOrEmpty(newName) || string.Equals(newName, item.Model, StringComparison.Ordinal)) return;
+            try
+            {
+                BluetrumCloudRomHub.RenameRom(item.Sha256, newName);
+                item.Model = newName;
+                ApplyFilter();
+                MessageBox.Show(this, "✔ Đã đổi tên thành \"" + newName + "\"!", "Đổi Tên Thành Công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Lỗi đổi tên ROM (hãy đảm bảo đã cập nhật code Worker mới có /rename):\n" + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

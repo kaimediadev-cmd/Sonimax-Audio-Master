@@ -115,7 +115,20 @@ export default {
       return json({ ok: true, duplicate: false, item: metadata });
     }
 
-    // 5. Xóa ROM khỏi kho (nếu cần dọn)
+    // 5. Đổi tên Model ROM (dành cho Admin)
+    if (path === "/rename" && request.method === "POST") {
+      const sha = (url.searchParams.get("sha") || request.headers.get("X-Rom-Sha256") || "").toLowerCase().trim();
+      const newModel = safeDecode(url.searchParams.get("model") || request.headers.get("X-Rom-Model") || "");
+      if (!/^[a-f0-9]{64}$/.test(sha)) return json({ ok: false, error: "Invalid sha256" }, 400);
+      if (!newModel || newModel.length < 2) return json({ ok: false, error: "Tên Model mới không hợp lệ" }, 400);
+      const res = await env.ROM_KV.getWithMetadata("rom:" + sha, "arrayBuffer");
+      if (!res.value) return json({ ok: false, error: "Không tìm thấy ROM trong kho" }, 404);
+      const meta = Object.assign({}, res.metadata || { sha256: sha }, { model: newModel });
+      await env.ROM_KV.put("rom:" + sha, res.value, { metadata: meta });
+      return json({ ok: true, item: meta });
+    }
+
+    // 6. Xóa ROM khỏi kho (nếu cần dọn)
     if (path === "/delete" && request.method === "DELETE") {
       const sha = (url.searchParams.get("sha") || "").toLowerCase().trim();
       if (!/^[a-f0-9]{64}$/.test(sha)) return json({ ok: false, error: "Invalid sha256" }, 400);

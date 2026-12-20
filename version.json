@@ -1,7 +1,7 @@
 ﻿{
   "status": "success",
-  "version": "2026.3.3",
+  "version": "2026.3.3.1",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/SoniMax_AudioMaster_2026_Enterprise.zip",
-  "changelog": "- ĐỘT PHÁ GIẢI MÃ MÃ MÁY XCOD (RISC-V) & ĐỔI SỐ GROUP TỰ DO (1..5): Tích hợp tính năng Đổi Số Group (1 -> 2 -> 3 -> 1 hoặc 1..5) trực tiếp trên file .UPD và ROM 1MB (.bin) cho các dòng mạch JX5918 / AB5301A 5 Group (V550S, V152L, V102L, V200HS, V300HS, JX5918 NEW 2026...), tự động vá cả nút mặt máy lẫn Remote và tự kiểm định đủ 3 tầng CRC16.\n- TÍCH HỢP KHO ROM CỨU MẠCH CHUNG (CLOUD ROM HUB): Đồng bộ dữ liệu ROM 1MB qua máy chủ Cloudflare tốc độ cao; tự động xóa trắng MAC Bluetooth (00:00:00:00:00:00), chống trùng lặp SHA-256, tự nhận diện Tên Bluetooth & dấu vân tay [Số Group - Size], hỗ trợ tải ROM (.bin) hoặc tải & Convert thẳng ra JX5918.upd trong 1 chạm, phân quyền quản trị Admin rõ ràng.\n- SỬA TRIỆT ĐỂ LỖI TREO KHI NẠP CỨU MẠCH (.bin): Khắc phục lỗi đứng ở bước ghi Block 0 trên chip BLUECRWN (AB530x) và đặt mặc định tốc độ 921600 (nạp full 1MB chỉ ~17 giây).\n- NÂNG CẤP CONVERT .BIN -> .UPD CHUẨN HÃNG: Tự động xóa trắng 6 byte MAC trong INFO\\x01 về 00:00:00:00:00:00 để mạch đích giữ nguyên MAC zin khi nạp USB hàng loạt.\n- TỐI ƯU GIAO DIỆN CHUYÊN NGHIỆP: Làm gọn khung khởi động (chuẩn hóa mô tả JieLi AC695N - KT0708), bỏ nút thừa trên thanh tiêu đề, nâng cấp màu rê chuột cho menu Cài đặt dễ đọc hơn và tối ưu bố cục Trạm Cứu Hộ.",
+  "changelog": "Vá lỗi & hoàn thiện bản 3.3.0 (2026.3.3):\n- Bổ sung hộp thoại mời Đại lý đặt đúng tên Model mạch ngay sau khi hút ROM mới (có bộ lọc tên chuẩn & gợi ý tự động theo dấu vân tay mạch).\n- Hoàn thiện Kho ROM Dự Phòng SoniMax: sửa lỗi hiển thị sau khi xóa ROM (cập nhật bảng tức thì), thêm nút Đổi tên & cột Người góp cho Admin.\n- Tối ưu lời chào mừng & thông báo đóng góp ROM thân thiện, dễ hiểu.",
   "required": false
 }

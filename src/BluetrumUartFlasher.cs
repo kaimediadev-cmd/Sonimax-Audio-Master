@@ -1903,14 +1903,50 @@ namespace BluetrumTools
             ThreadPool.QueueUserWorkItem(_ => {
                 try
                 {
-                    bool dup;
-                    string msg;
-                    BluetrumCloudRomHub.UploadRom(binPath, null, flashId, null, out dup, out msg);
-                    AppendLog(msg, dup ? Color.FromArgb(56, 189, 248) : Color.FromArgb(74, 222, 128));
+                    byte[] cleaned, gz;
+                    string sha, chip, btName;
+                    int groups, groupSize;
+                    BluetrumCloudRomHub.PrepareRomForUpload(binPath, out cleaned, out gz, out sha, out chip, out btName, out groups, out groupSize);
+
+                    string existingModel;
+                    if (BluetrumCloudRomHub.CheckExists(sha, out existingModel))
+                    {
+                        AppendLog("☁️ Kho ROM Chung: Bản ROM này đã có sẵn trên Server (" + existingModel + "), tự bỏ qua trùng lặp.", Color.FromArgb(56, 189, 248));
+                        return;
+                    }
+
+                    if (this.IsDisposed) return;
+                    this.BeginInvoke((Action)(() => {
+                        string suggested = BluetrumCloudRomHub.SuggestModelFromFingerprint(binPath, btName, groups, groupSize);
+                        string note = string.Format("Đại lý ơi! Bản ROM này là đời mạch mới và rất hữu ích — hãy đặt đúng tên Model để góp lên Kho ROM Dự Phòng cứu mạch cho anh em nhé!\r\n(Chip: {0}  •  Flash: {1}  •  {2} Group ({3}B)  •  BT: {4})",
+                            chip, string.IsNullOrEmpty(flashId) ? "-" : flashId, groups, groupSize, string.IsNullOrEmpty(btName) ? "-" : btName);
+                        string model = CloudRomHubForm.PromptModelName(this, suggested, "Đóng góp ROM mới vào Kho Dự Phòng SoniMax", note, true);
+                        if (string.IsNullOrEmpty(model))
+                        {
+                            AppendLog("☁️ Đã bỏ qua đồng bộ bản ROM này lên Kho Chung.", Color.FromArgb(148, 163, 184));
+                            return;
+                        }
+                        if (groups > 0 && model.IndexOf("G-", StringComparison.OrdinalIgnoreCase) < 0 && model.IndexOf("Group", StringComparison.OrdinalIgnoreCase) < 0)
+                            model += (groupSize > 0) ? string.Format(" [{0}G-{1}B]", groups, groupSize) : string.Format(" [{0}G]", groups);
+
+                        ThreadPool.QueueUserWorkItem(__ => {
+                            try
+                            {
+                                bool dup;
+                                string msg;
+                                BluetrumCloudRomHub.UploadRom(binPath, model, flashId, null, out dup, out msg);
+                                AppendLog(msg, dup ? Color.FromArgb(56, 189, 248) : Color.FromArgb(74, 222, 128));
+                            }
+                            catch (Exception uex)
+                            {
+                                AppendLog("☁️ Không thể đồng bộ lên Kho ROM Chung: " + uex.Message, Color.Orange);
+                            }
+                        });
+                    }));
                 }
                 catch (Exception uex)
                 {
-                    AppendLog("☁️ Không thể đồng bộ lên Kho ROM Chung: " + uex.Message, Color.Orange);
+                    AppendLog("☁️ Không thể kiểm tra Kho ROM Chung: " + uex.Message, Color.Orange);
                 }
             });
         }
