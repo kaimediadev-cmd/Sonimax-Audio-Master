@@ -415,10 +415,9 @@ namespace BluetrumTools
                         SendPacket(chunk);
                         sent += n;
                     }
-                    if (recvLen <= 0) return null;
+                    return null;
                 }
-
-                if (recvLen > 0)
+                else if (recvLen > 0)
                 {
                     using (MemoryStream ms = new MemoryStream())
                     {
@@ -762,6 +761,20 @@ namespace BluetrumTools
             Array.Copy(stub, 0, upd, 0, flashOff);
             Array.Copy(rom, 0, upd, flashOff, flashPayloadLen);
 
+            // 4B. Xóa trắng 6 byte địa chỉ MAC trong khối INFO\x01 (offset +0x52) về 00:00:00:00:00:00 chuẩn hãng
+            // để khi nạp file .upd qua USB cho nhiều mạch khác nhau, mỗi mạch tự giữ nguyên MAC zin của nó!
+            string macNote = "Không tìm thấy ô MAC (giữ nguyên)";
+            int infoOff = flashOff + 0x100;
+            if (infoOff + 0x58 <= upd.Length &&
+                upd[infoOff] == 'I' && upd[infoOff + 1] == 'N' && upd[infoOff + 2] == 'F' && upd[infoOff + 3] == 'O' && upd[infoOff + 4] == 0x01)
+            {
+                int macOff = infoOff + 0x52;
+                string oldMac = string.Format("{0:X2}:{1:X2}:{2:X2}:{3:X2}:{4:X2}:{5:X2}",
+                    upd[macOff], upd[macOff + 1], upd[macOff + 2], upd[macOff + 3], upd[macOff + 4], upd[macOff + 5]);
+                for (int m = 0; m < 6; m++) upd[macOff + m] = 0x00;
+                macNote = string.Format("Đã xóa trắng MAC gốc ({0}) → 00:00:00:00:00:00 chuẩn hãng (mạch đích tự giữ MAC zin).", oldMac);
+            }
+
             // 5. Cập nhật kích thước tổng (0x04), kích thước Flash payload (0x4C) & tái tính CRC16 Header (0x1FE)
             byte[] bodyLenB = BitConverter.GetBytes((uint)(upd.Length - 8));
             Array.Copy(bodyLenB, 0, upd, 0x04, 4);
@@ -786,7 +799,7 @@ namespace BluetrumTools
                 sb.AppendLine(string.Format("• Tên Bluetooth : {0}", string.IsNullOrEmpty(meta.CurrentBtName) ? "(Mặc định)" : meta.CurrentBtName));
                 sb.AppendLine(string.Format("• Đời mạch      : {0} ({1} Group DSP • {2} Âm báo)", meta.GenerationName, meta.GroupEntries.Count, meta.AudioEntries.Count));
             }
-            sb.AppendLine("• Bảo vệ MAC    : Đã tự cắt bỏ vùng lưu MAC cuối Flash để giữ nguyên MAC zin của mạch đích.");
+            sb.AppendLine("• Bảo vệ MAC    : " + macNote);
             report = sb.ToString();
             return true;
         }
@@ -1089,21 +1102,354 @@ namespace BluetrumTools
         }
     }
 
+    // ==================== BỘ GIẢI MÃ & ĐỔI SỐ GROUP (1..5) TRONG XCOD (CRWN / JX5918) ====================
+    public class BluetrumXcodGroupInfo
+    {
+        public string FilePath { get; set; }
+        public bool IsUpd { get; set; }
+        public int FlashOffset { get; set; }
+        public int PhysicalGroupCount { get; set; }
+        public int CurrentGroupCount { get; set; }
+        public List<int> PatchOffsets { get; set; }
+        public int XcodSize { get; set; }
+        public ushort XcodCrc { get; set; }
+        public string SummaryText { get; set; }
+    }
+
+    public static class BluetrumXcodGroupPatcher
+    {
+        public const uint CRWN_TRUE_CODEKEY = 0xC382720Au;
+        private const uint MAGICKEY_LVMG    = 0x474D564Cu;
+        private const uint MAGICKEY_XAPP    = 0x50504158u;
+        private static readonly uint[] LfsrTable;
+
+        static BluetrumXcodGroupPatcher()
+        {
+            LfsrTable = new uint[256];
+            for (int i = 0; i < 256; i++)
+            {
+                uint reg = (uint)i;
+                for (int j = 0; j < 8; j++)
+                    reg = (reg >> 1) ^ ((reg & 1u) != 0 ? 0xA3000000u : 0u);
+                LfsrTable[i] = reg;
+            }
+        }
+
+        public static void AbLfsrCipherIn(byte[] buf, int off, int size, uint key)
+        {
+            for (int i = 0; i < size; i++)
+            {
+                buf[off + i] ^= (byte)(key & 0xFFu);
+                key = (key >> 8) ^ LfsrTable[key & 0xFFu];
+            }
+        }
+
+        private static int FindBytes(byte[] hay, int start, int len, byte[] needle)
+        {
+            int end = Math.Min(hay.Length, start + len) - needle.Length;
+            for (int i = start; i <= end; i++)
+            {
+                bool ok = true;
+                for (int j = 0; j < needle.Length; j++)
+                {
+                    if (hay[i + j] != needle[j]) { ok = false; break; }
+                }
+                if (ok) return i;
+            }
+            return -1;
+        }
+
+        private static ushort ReadU16(byte[] b, int o) { return (ushort)(b[o] | (b[o + 1] << 8)); }
+        private static uint ReadU32(byte[] b, int o) { return (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)); }
+        private static void WriteU16(byte[] b, int o, ushort v) { b[o] = (byte)(v & 0xFF); b[o + 1] = (byte)((v >> 8) & 0xFF); }
+
+        private static int LocateFlashOffset(byte[] raw, out bool isUpd)
+        {
+            if (raw.Length >= 0x200 && raw[0] == 'U' && raw[1] == 'P' && raw[2] == 'D' && raw[3] == 0x01)
+            {
+                isUpd = true;
+                byte[] infoSig = new byte[] { (byte)'I', (byte)'N', (byte)'F', (byte)'O', 0x01 };
+                int ip = FindBytes(raw, 0x200, Math.Min(raw.Length - 0x200, 0x20000), infoSig);
+                if (ip < 0x100) throw new Exception("Không tìm thấy vùng Flash (INFO\\x01) bên trong file .UPD!");
+                return ip - 0x100;
+            }
+            isUpd = false;
+            return 0;
+        }
+
+        private static void ParseAndDecrypt(
+            byte[] flash,
+            out ushort bootcrc,
+            out byte[] rtDec,
+            out int xcodOff,
+            out int xcodHSize,
+            out int xcodDSize,
+            out int xcodDataOff,
+            out int xcodDataEnd,
+            out ushort xcodCrc,
+            out byte[] appDec,
+            out int physicalGroups)
+        {
+            if (flash.Length < 0x3000) throw new Exception("Dữ liệu Flash quá nhỏ, không hợp lệ!");
+
+            byte[] hdr = new byte[0x40];
+            Array.Copy(flash, 0, hdr, 0, 0x40);
+            AbLfsrCipherIn(hdr, 0, 0x40, MAGICKEY_LVMG);
+            if (hdr[0] != 0x5A) throw new Exception("Header Flash không phải chuẩn Bluetrum (byte 0 != 0x5A)!");
+            string chip = Encoding.ASCII.GetString(hdr, 4, 4);
+            if (chip != "CRWN") throw new Exception("Chỉ hỗ trợ dòng chip CRWN (JX5918 / AB5301A), chip hiện tại: " + chip);
+            bootcrc = ReadU16(hdr, 28);
+
+            ushort rtcrc = ReadU16(flash, 0x80);
+            rtDec = new byte[0x40];
+            Array.Copy(flash, 0x40, rtDec, 0, 0x40);
+            AbLfsrCipherIn(rtDec, 0, 0x40, MAGICKEY_XAPP ^ (0x00010001u * rtcrc));
+            if (BluetrumUartFlasher.AbCrc16(rtDec, 0, 0x40, 0xFFFF) != rtcrc)
+                throw new Exception("Lỗi CRC bảng phân vùng (Region Table)!");
+
+            xcodOff = (int)ReadU32(rtDec, 0);
+            int rsize = (int)ReadU32(rtDec, 4);
+            xcodCrc = ReadU16(rtDec, 12);
+            if (xcodOff <= 0 || xcodOff + 16 > flash.Length) throw new Exception("Offset vùng XCOD không hợp lệ!");
+
+            xcodHSize = (int)ReadU32(flash, xcodOff + 4);
+            xcodDSize = (int)ReadU32(flash, xcodOff + 8);
+            if (xcodDSize != rsize) throw new Exception("Kích thước XCOD không khớp bảng phân vùng!");
+
+            xcodDataOff = xcodOff + xcodHSize;
+            xcodDataEnd = (xcodDataOff + xcodDSize + 0x1FF) & ~0x1FF;
+            if (xcodDataEnd > flash.Length) throw new Exception("File bị cắt cụt trước hết vùng XCOD!");
+
+            int appLen = xcodDataEnd - xcodDataOff;
+            appDec = new byte[appLen];
+            Array.Copy(flash, xcodDataOff, appDec, 0, appLen);
+            uint baseKey = MAGICKEY_XAPP ^ (0x00010001u * bootcrc) ^ CRWN_TRUE_CODEKEY;
+
+            for (int off = 0; off < appLen; off += 512)
+            {
+                int blk = off / 512;
+                ushort bcrc = ReadU16(flash, xcodOff + 16 + blk * 2);
+                AbLfsrCipherIn(appDec, off, 512, baseKey ^ bcrc);
+                if (off < xcodDSize && BluetrumUartFlasher.AbCrc16(appDec, off, 512, (ushort)(blk + 1)) != bcrc)
+                    throw new Exception(string.Format("Giải mã XCOD thất bại tại block #{0} (sai chìa khóa hoặc file hỏng)!", blk));
+            }
+            if (BluetrumUartFlasher.AbCrc16(appDec, 0, appLen, 0xFFFF) != xcodCrc)
+                throw new Exception("Lỗi CRC tổng vùng XCOD!");
+
+            // Count physical group_*.bin files in XRES (region 1)
+            physicalGroups = 0;
+            int xresOff = (int)ReadU32(rtDec, 16);
+            if (xresOff > 0 && xresOff + 16 < flash.Length)
+            {
+                int xresHSize = (int)ReadU32(flash, xresOff + 4);
+                int xresDSize = (int)ReadU32(flash, xresOff + 8);
+                int xresDataOff = xresOff + xresHSize;
+                if (xresDataOff + 512 <= flash.Length && xresDSize >= 64)
+                {
+                    int readLen = Math.Min(xresDSize, 4096);
+                    int alignedRead = ((readLen + 511) / 512) * 512;
+                    if (xresDataOff + alignedRead <= flash.Length)
+                    {
+                        byte[] resHdr = new byte[alignedRead];
+                        Array.Copy(flash, xresDataOff, resHdr, 0, alignedRead);
+                        for (int off = 0; off < alignedRead; off += 512)
+                        {
+                            ushort bcrc = ReadU16(flash, xresOff + 16 + (off / 512) * 2);
+                            AbLfsrCipherIn(resHdr, off, 512, bcrc);
+                        }
+                        if (resHdr[0] == 0xC5 && resHdr[1] == 0xCE && resHdr[2] == 0xD4 && resHdr[3] == 0xD2)
+                        {
+                            int entCnt = (int)ReadU32(resHdr, 28);
+                            for (int i = 0; i < entCnt && (32 + (i + 1) * 32) <= resHdr.Length; i++)
+                            {
+                                string ename = Encoding.ASCII.GetString(resHdr, 32 + i * 32, 24).TrimEnd('\0').ToLowerInvariant();
+                                if (ename.StartsWith("group_") && ename.EndsWith(".bin"))
+                                    physicalGroups++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private static List<int> FindGroupWrapOffsets(byte[] app, out int currentMax)
+        {
+            List<int> found = new List<int>();
+            currentMax = 0;
+            byte[] addi80 = new byte[] { 0x13, 0x05, 0x00, 0x05 }; // addi a0, zero, 80 (0x05000513)
+
+            for (int pc = 6; pc < app.Length - 56; pc += 2)
+            {
+                // Match: c.addi a5, 1 (0x0785) + andi a5, a5, 0xff (0x0ff7f793)
+                if (app[pc] != 0x85 || app[pc + 1] != 0x07) continue;
+                if (app[pc + 2] != 0x93 || app[pc + 3] != 0xF7 || app[pc + 4] != 0xF7 || app[pc + 5] != 0x0F) continue;
+
+                ushort prev2 = ReadU16(app, pc - 2);
+                // c.li a4, N (rd=14, imm5 in 1..15)
+                if ((prev2 & 0xEF83) != 0x4701) continue;
+                int nVal = (prev2 >> 2) & 0x1F;
+                if (nVal < 1 || nVal > 10) continue;
+
+                uint nxt4 = ReadU32(app, pc + 6);
+                // bltu a4, a5, target (opcode=0x63, funct3=6, rs1=14, rs2=15)
+                if ((nxt4 & 0x01FFF07Fu) != 0x00F76063u) continue;
+
+                uint lbu4 = ReadU32(app, pc - 6);
+                uint sb4  = ReadU32(app, pc + 10);
+                // Verify lbu a5, imm(s0) and sb a5, imm(s0) use same struct offset
+                if ((lbu4 & 0x000FFFFFu) != 0x00044783u) continue;
+                int lbuImm = (int)((lbu4 >> 20) & 0xFFFu);
+                int sbImm  = (int)((((sb4 >> 25) << 5) | ((sb4 >> 7) & 0x1Fu)) & 0xFFFu);
+                if (lbuImm != sbImm) continue;
+
+                // Decode bltu target and verify it loads a5 = 1 (c.li a5, 1 == 0x4785)
+                int immB = (int)((((nxt4 >> 31) & 1u) << 12) | (((nxt4 >> 7) & 1u) << 11) | (((nxt4 >> 25) & 0x3Fu) << 5) | (((nxt4 >> 8) & 0xFu) << 1));
+                if ((immB & (1 << 12)) != 0) immB -= (1 << 13);
+                int wrapPc = pc + 6 + immB;
+                if (wrapPc < 0 || wrapPc + 2 > app.Length) continue;
+                ushort wrapH = ReadU16(app, wrapPc);
+                if (wrapH != 0x4785) continue; // must wrap to 1 (1-based group_1..N)
+
+                // Verify DSP group-switch pre-call (addi a0, zero, 80) appears right after sb
+                if (FindBytes(app, pc + 14, 44, addi80) < 0) continue;
+
+                found.Add(pc - 2);
+                if (currentMax == 0) currentMax = nVal;
+            }
+            return found;
+        }
+
+        public static BluetrumXcodGroupInfo Inspect(string filePath)
+        {
+            byte[] raw = File.ReadAllBytes(filePath);
+            bool isUpd;
+            int flashOff = LocateFlashOffset(raw, out isUpd);
+            byte[] flash = new byte[raw.Length - flashOff];
+            Array.Copy(raw, flashOff, flash, 0, flash.Length);
+
+            ushort bootcrc, xcodCrc;
+            byte[] rtDec, appDec;
+            int xcodOff, xcodHSize, xcodDSize, xcodDataOff, xcodDataEnd, physGroups;
+            ParseAndDecrypt(flash, out bootcrc, out rtDec, out xcodOff, out xcodHSize, out xcodDSize, out xcodDataOff, out xcodDataEnd, out xcodCrc, out appDec, out physGroups);
+
+            int curMax;
+            List<int> offs = FindGroupWrapOffsets(appDec, out curMax);
+            if (offs.Count == 0)
+                throw new Exception("Không tìm thấy vòng đếm Group (1..N) chuẩn 5-Group trong file này! (Các đời mạch 1 Group hoặc 3 Group gốc đánh số từ 0 không cần đổi.)");
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendFormat("• Định dạng      : {0}\r\n", isUpd ? "File nạp USB (.UPD)" : "ROM Dump 1MB (.BIN)");
+            sb.AppendFormat("• Mã máy XCOD    : {0:N0} bytes (CRC 0x{1:X4} — Hợp lệ)\r\n", xcodDSize, xcodCrc);
+            sb.AppendFormat("• Số Group vật lý: {0} Group trong ROM\r\n", physGroups);
+            sb.AppendFormat("• Đang cài đặt   : {0} Group (vòng 1→...→{0}→1)\r\n", curMax);
+            sb.AppendFormat("• Vị trí lệnh vá : {0} vị trí (Nút mặt máy{1})", offs.Count, offs.Count >= 2 ? " + Remote" : "");
+
+            return new BluetrumXcodGroupInfo
+            {
+                FilePath = filePath,
+                IsUpd = isUpd,
+                FlashOffset = flashOff,
+                PhysicalGroupCount = physGroups,
+                CurrentGroupCount = curMax,
+                PatchOffsets = offs,
+                XcodSize = xcodDSize,
+                XcodCrc = xcodCrc,
+                SummaryText = sb.ToString()
+            };
+        }
+
+        public static bool Patch(string inputPath, string outputPath, int targetGroupCount, out string report)
+        {
+            byte[] raw = File.ReadAllBytes(inputPath);
+            bool isUpd;
+            int flashOff = LocateFlashOffset(raw, out isUpd);
+            byte[] flash = new byte[raw.Length - flashOff];
+            Array.Copy(raw, flashOff, flash, 0, flash.Length);
+
+            ushort bootcrc, oldXcodCrc;
+            byte[] rtDec, appDec;
+            int xcodOff, xcodHSize, xcodDSize, xcodDataOff, xcodDataEnd, physGroups;
+            ParseAndDecrypt(flash, out bootcrc, out rtDec, out xcodOff, out xcodHSize, out xcodDSize, out xcodDataOff, out xcodDataEnd, out oldXcodCrc, out appDec, out physGroups);
+
+            int curMax;
+            List<int> offs = FindGroupWrapOffsets(appDec, out curMax);
+            if (offs.Count == 0)
+                throw new Exception("Không tìm thấy lệnh đếm Group để vá trong file này!");
+
+            int maxAllowed = Math.Max(physGroups, curMax);
+            if (targetGroupCount < 1 || targetGroupCount > maxAllowed)
+                throw new Exception(string.Format("Số Group chọn ({0}) vượt quá giới hạn cho phép (1..{1})!", targetGroupCount, maxAllowed));
+
+            uint baseKey = MAGICKEY_XAPP ^ (0x00010001u * bootcrc) ^ CRWN_TRUE_CODEKEY;
+            ushort newInsn = (ushort)((2 << 13) | (14 << 7) | ((targetGroupCount & 0x1F) << 2) | 1); // c.li a4, targetGroupCount
+
+            HashSet<int> touchedBlocks = new HashSet<int>();
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("✔ ĐỔI SỐ GROUP TRONG MÃ MÁY XCOD THÀNH CÔNG 100%!");
+            sb.AppendFormat("• Chuyển vòng lặp: {0} Group → {1} Group (", curMax, targetGroupCount);
+            for (int g = 1; g <= targetGroupCount; g++) sb.Append(g + "→");
+            sb.AppendLine("1)");
+
+            foreach (int pOff in offs)
+            {
+                ushort oldInsn = ReadU16(appDec, pOff);
+                WriteU16(appDec, pOff, newInsn);
+                touchedBlocks.Add(pOff / 512);
+                sb.AppendFormat("• Vá lệnh @0x{0:X5}: 0x{1:X4} → 0x{2:X4} (c.li a4, {3})\r\n", pOff, oldInsn, newInsn, targetGroupCount);
+            }
+
+            foreach (int blk in touchedBlocks)
+            {
+                int boff = blk * 512;
+                ushort newBcrc = BluetrumUartFlasher.AbCrc16(appDec, boff, 512, (ushort)(blk + 1));
+                WriteU16(flash, xcodOff + 16 + blk * 2, newBcrc);
+
+                byte[] encBlk = new byte[512];
+                Array.Copy(appDec, boff, encBlk, 0, 512);
+                AbLfsrCipherIn(encBlk, 0, 512, baseKey ^ newBcrc);
+                Array.Copy(encBlk, 0, flash, xcodDataOff + boff, 512);
+            }
+
+            ushort newXcodCrc = BluetrumUartFlasher.AbCrc16(appDec, 0, appDec.Length, 0xFFFF);
+            WriteU16(rtDec, 12, newXcodCrc);
+            ushort newRtCrc = BluetrumUartFlasher.AbCrc16(rtDec, 0, 0x40, 0xFFFF);
+            WriteU16(flash, 0x80, newRtCrc);
+
+            byte[] rtEnc = new byte[0x40];
+            Array.Copy(rtDec, 0, rtEnc, 0, 0x40);
+            AbLfsrCipherIn(rtEnc, 0, 0x40, MAGICKEY_XAPP ^ (0x00010001u * newRtCrc));
+            Array.Copy(rtEnc, 0, flash, 0x40, 0x40);
+
+            byte[] outBytes = new byte[raw.Length];
+            Array.Copy(raw, 0, outBytes, 0, flashOff);
+            Array.Copy(flash, 0, outBytes, flashOff, flash.Length);
+            File.WriteAllBytes(outputPath, outBytes);
+
+            // Self-verify output file!
+            BluetrumXcodGroupInfo verify = Inspect(outputPath);
+            if (verify.CurrentGroupCount != targetGroupCount)
+                throw new Exception("Tự kiểm định sau khi lưu thất bại!");
+
+            sb.AppendFormat("• XCOD CRC16     : 0x{0:X4} → 0x{1:X4} (Tự kiểm định OK)\r\n", oldXcodCrc, newXcodCrc);
+            sb.AppendFormat("• File đầu ra    : {0}", Path.GetFileName(outputPath));
+            report = sb.ToString();
+            return true;
+        }
+    }
+
     // ==================== GIAO DIỆN TRẠM CỨU HỘ ROM BLUETRUM (UART) ====================
     public class BluetrumUartRescueForm : Form
     {
         private ComboBox cboPort;
         private ComboBox cboBaud;
         private CheckBox chkAutoReboot;
-        private Button btnRefresh, btnTestWire, btnInfo, btnReadRom, btnWriteRom, btnConvertUpd, btnMonitor, btnStop;
+        private Button btnRefresh, btnTestWire, btnInfo, btnReadRom, btnWriteRom, btnConvertUpd, btnModGroup, btnCloudHub, btnStop;
         private ProgressBar pbWork;
         private Label lblStatus;
         private RichTextBox rtbLog;
 
         private volatile bool cancelFlag = false;
         private volatile bool isBusy = false;
-        private volatile bool monitorRunning = false;
-        private SerialPort monitorPort = null;
 
         public BluetrumUartRescueForm()
         {
@@ -1120,7 +1466,7 @@ namespace BluetrumTools
 
             // Header
             Panel pnlHead = new Panel { Bounds = new Rectangle(0, 0, 760, 58), BackColor = Color.FromArgb(15, 23, 42) };
-            Label lblH1 = new Label { Text = "TRẠM CỨU HỘ ROM BLUETRUM (BLUECRWN / AB530x) & SOI LOG DSP", Location = new Point(18, 9), AutoSize = true, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = Color.White };
+            Label lblH1 = new Label { Text = "TRẠM CỨU HỘ ROM BLUETRUM (BLUECRWN / AB530x) & KHO ROM CHUNG", Location = new Point(18, 9), AutoSize = true, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = Color.White };
             Label lblH2 = new Label { Text = "Đấu dây CP2102/CH340 (3.3V): Trở 200-330Ω nối TXD-RXD  •  Dây RXD → D+ USB-A (Chân 28 PB3)  •  GND → GND", Location = new Point(18, 33), AutoSize = true, Font = new Font("Segoe UI", 8.25F), ForeColor = Color.FromArgb(148, 163, 184) };
             pnlHead.Controls.AddRange(new Control[] { lblH1, lblH2 });
             this.Controls.Add(pnlHead);
@@ -1138,7 +1484,7 @@ namespace BluetrumTools
             Label lblB = new Label { Text = "Tốc độ:", Location = new Point(298, 14), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Color.FromArgb(30, 41, 59) };
             cboBaud = new ComboBox { Location = new Point(352, 11), Size = new Size(92, 24), DropDownStyle = ComboBoxStyle.DropDownList };
             cboBaud.Items.AddRange(new object[] { "115200", "460800", "921600" });
-            cboBaud.SelectedIndex = 0;
+            cboBaud.SelectedIndex = 2;
 
             chkAutoReboot = new CheckBox { Text = "Tự khởi động lại mạch sau khi xong (-r)", Location = new Point(458, 13), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(51, 65, 85) };
 
@@ -1151,9 +1497,10 @@ namespace BluetrumTools
             btnReadRom  = MakeBtn("📥 HÚT ROM 1MB (.bin)", 376, 126, 170, 38, Color.FromArgb(5, 150, 105));
             btnWriteRom = MakeBtn("📤 NẠP CỨU MẠCH (.bin)", 556, 126, 172, 38, Color.FromArgb(220, 38, 38));
 
-            // Row 2 (UART Monitor + Stop)
-            btnConvertUpd = MakeBtn("🔄 Convert ROM (.bin) → .UPD", 16, 172, 260, 34, Color.FromArgb(79, 70, 229));
-            btnMonitor    = MakeBtn("📡 Xem Log DSP AT2862E (115200)", 284, 172, 262, 34, Color.FromArgb(124, 58, 237));
+            // Row 2 (Convert + Mod Group + Cloud ROM Hub + Stop)
+            btnConvertUpd = MakeBtn("🔄 Convert .BIN → .UPD", 16, 172, 170, 34, Color.FromArgb(79, 70, 229));
+            btnModGroup   = MakeBtn("🎚️ Đổi Số Group (1..5)", 196, 172, 170, 34, Color.FromArgb(217, 119, 6));
+            btnCloudHub   = MakeBtn("☁️ Kho ROM Chung", 376, 172, 170, 34, Color.FromArgb(14, 165, 233));
             btnStop     = MakeBtn("⏹ DỪNG / HỦY", 556, 172, 172, 34, Color.FromArgb(100, 116, 139));
             btnStop.Enabled = false;
 
@@ -1162,10 +1509,11 @@ namespace BluetrumTools
             btnReadRom.Click  += (s, e) => RunReadRom();
             btnWriteRom.Click += (s, e) => RunWriteRom();
             btnConvertUpd.Click += (s, e) => RunConvertBinToUpd();
-            btnMonitor.Click    += (s, e) => ToggleMonitor();
-            btnStop.Click     += (s, e) => { cancelFlag = true; StopMonitor(); AppendLog("-> Đang gửi lệnh dừng...", Color.Orange); };
+            btnModGroup.Click   += (s, e) => RunModGroupCount();
+            btnCloudHub.Click   += (s, e) => OpenCloudRomHub();
+            btnStop.Click     += (s, e) => { cancelFlag = true; AppendLog("-> Đang gửi lệnh dừng...", Color.Orange); };
 
-            this.Controls.AddRange(new Control[] { btnTestWire, btnInfo, btnReadRom, btnWriteRom, btnConvertUpd, btnMonitor, btnStop });
+            this.Controls.AddRange(new Control[] { btnTestWire, btnInfo, btnReadRom, btnWriteRom, btnConvertUpd, btnModGroup, btnCloudHub, btnStop });
 
             // Progress Bar
             lblStatus = new Label { Text = "Sẵn sàng. Chọn cổng COM rồi bấm chức năng cần thao tác.", Location = new Point(16, 214), Size = new Size(712, 20), Font = new Font("Segoe UI", 8.75F, FontStyle.Bold), ForeColor = Color.FromArgb(15, 23, 42) };
@@ -1185,7 +1533,8 @@ namespace BluetrumTools
             };
             this.Controls.Add(rtbLog);
 
-            this.FormClosing += (s, e) => { cancelFlag = true; StopMonitor(); };
+            this.FormClosing += (s, e) => { cancelFlag = true; };
+            this.Shown += (s, e) => { BluetrumCloudRomHub.EnsureCloudConsent(this, false); };
             RefreshPorts();
             AppendLog("=== SoniMax Bluetrum CRWN Rescue Studio (Native C# — Không cần Python) ===", Color.FromArgb(56, 189, 248));
             AppendLog("• Bước 1: Cắm CP2102/CH340 (trở 200-330Ω nối TXD-RXD, dây RXD vào D+ USB-A, GND vào GND).", Color.FromArgb(148, 163, 184));
@@ -1261,7 +1610,8 @@ namespace BluetrumTools
             btnReadRom.Enabled = !busy;
             btnWriteRom.Enabled = !busy;
             btnConvertUpd.Enabled = !busy;
-            btnMonitor.Enabled = !busy;
+            btnModGroup.Enabled = !busy;
+            btnCloudHub.Enabled = !busy;
             btnStop.Enabled = busy;
             if (!busy) { SetProgress(0, "Sẵn sàng."); }
         }
@@ -1285,6 +1635,132 @@ namespace BluetrumTools
             rtbLog.ScrollToCaret();
         }
 
+
+        private void RunModGroupCount()
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Chọn file JX5918 (.upd hoặc ROM 1MB .bin) muốn đổi số Group";
+                ofd.Filter = "Firmware JX5918 (*.upd;*.bin)|*.upd;*.bin|File nạp USB (*.upd)|*.upd|ROM 1MB (*.bin)|*.bin";
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+                AppendLog("\r\n--- PHÂN TÍCH SỐ GROUP TRONG MÃ MÁY XCOD ---", Color.FromArgb(251, 191, 36));
+                BluetrumXcodGroupInfo info;
+                try
+                {
+                    info = BluetrumXcodGroupPatcher.Inspect(ofd.FileName);
+                    AppendLog(info.SummaryText, Color.FromArgb(226, 232, 240));
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("✖ LỖI: " + ex.Message, Color.FromArgb(248, 113, 113));
+                    MessageBox.Show(this, ex.Message, "Không thể đổi số Group", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                int maxGroups = Math.Max(info.PhysicalGroupCount, info.CurrentGroupCount);
+                if (maxGroups < 2) maxGroups = 5;
+
+                int chosen = -1;
+                using (Form dlg = new Form())
+                {
+                    dlg.Text = "Chọn Số Group Muốn Chạy (JX5918 / AB5301A)";
+                    dlg.Size = new Size(440, 260);
+                    dlg.StartPosition = FormStartPosition.CenterParent;
+                    dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                    dlg.MaximizeBox = false;
+                    dlg.MinimizeBox = false;
+                    dlg.BackColor = Color.FromArgb(248, 250, 252);
+                    dlg.Font = new Font("Segoe UI", 9F);
+
+                    Label lblInfo = new Label
+                    {
+                        Text = "File: " + Path.GetFileName(info.FilePath) + "\r\n" + info.SummaryText,
+                        Location = new Point(16, 14),
+                        Size = new Size(396, 106),
+                        ForeColor = Color.FromArgb(30, 41, 59)
+                    };
+                    Label lblPick = new Label
+                    {
+                        Text = "Chọn số Group mới:",
+                        Location = new Point(16, 132),
+                        AutoSize = true,
+                        Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                        ForeColor = Color.FromArgb(15, 23, 42)
+                    };
+                    ComboBox cboG = new ComboBox
+                    {
+                        Location = new Point(155, 129),
+                        Size = new Size(252, 26),
+                        DropDownStyle = ComboBoxStyle.DropDownList
+                    };
+                    for (int g = 1; g <= maxGroups; g++)
+                    {
+                        StringBuilder cycle = new StringBuilder();
+                        for (int k = 1; k <= g; k++) cycle.Append(k + " → ");
+                        cycle.Append("1");
+                        cboG.Items.Add(string.Format("{0} Group  ({1})", g, cycle.ToString()));
+                    }
+                    cboG.SelectedIndex = Math.Min(maxGroups - 1, Math.Max(0, (info.CurrentGroupCount == 5 && maxGroups >= 3) ? 2 : info.CurrentGroupCount - 1));
+
+                    Button btnOk = new Button
+                    {
+                        Text = "✔ Tạo File Mới",
+                        Location = new Point(195, 174),
+                        Size = new Size(120, 34),
+                        FlatStyle = FlatStyle.Flat,
+                        BackColor = Color.FromArgb(5, 150, 105),
+                        ForeColor = Color.White,
+                        Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                        DialogResult = DialogResult.OK
+                    };
+                    btnOk.FlatAppearance.BorderSize = 0;
+
+                    Button btnCancel = new Button
+                    {
+                        Text = "Hủy",
+                        Location = new Point(323, 174),
+                        Size = new Size(84, 34),
+                        FlatStyle = FlatStyle.Flat,
+                        BackColor = Color.FromArgb(148, 163, 184),
+                        ForeColor = Color.White,
+                        DialogResult = DialogResult.Cancel
+                    };
+                    btnCancel.FlatAppearance.BorderSize = 0;
+
+                    dlg.Controls.AddRange(new Control[] { lblInfo, lblPick, cboG, btnOk, btnCancel });
+                    dlg.AcceptButton = btnOk;
+                    dlg.CancelButton = btnCancel;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    chosen = cboG.SelectedIndex + 1;
+                }
+
+                using (SaveFileDialog sfd = new SaveFileDialog())
+                {
+                    string ext = Path.GetExtension(ofd.FileName);
+                    string baseName = Path.GetFileNameWithoutExtension(ofd.FileName);
+                    sfd.Title = string.Format("Lưu file đã đổi thành {0} Group", chosen);
+                    sfd.Filter = info.IsUpd ? "Bluetrum USB Firmware (*.upd)|*.upd" : "Bluetrum ROM 1MB (*.bin)|*.bin";
+                    sfd.FileName = info.IsUpd ? "JX5918.upd" : (baseName + "_" + chosen + "GROUP" + ext);
+                    sfd.InitialDirectory = Path.GetDirectoryName(ofd.FileName);
+                    if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+                    try
+                    {
+                        string report;
+                        bool ok = BluetrumXcodGroupPatcher.Patch(ofd.FileName, sfd.FileName, chosen, out report);
+                        AppendLog(report, Color.FromArgb(74, 222, 128));
+                        lblStatus.Text = string.Format("Đã đổi thành {0} Group & tự kiểm định CRC thành công 100%!", chosen);
+                        MessageBox.Show(this, report, "Đổi Số Group Thành Công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog("✖ LỖI: " + ex.Message, Color.FromArgb(248, 113, 113));
+                        MessageBox.Show(this, "Lỗi khi vá số Group:\n" + ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
 
         private void RunConvertBinToUpd()
         {
@@ -1394,6 +1870,7 @@ namespace BluetrumTools
                                 string.Format("Hút ROM thành công 100%!\n\n• File: {0}\n• Chip: {1}\n• Code Key: {2:X8}\n• Dung lượng: {3:N0} bytes\n(Đã tự lưu kèm file .txt ghi chú Code Key)",
                                 outPath, info.ChipIdText, info.CodeKey, info.FlashSize),
                                 "Hút ROM Thành Công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            TrySyncRomToCloudAsync(outPath, string.Format("{0:X6}", info.FlashDeviceId));
                         }));
                     }
                     catch (OperationCanceledException)
@@ -1407,6 +1884,35 @@ namespace BluetrumTools
                     finally { SetUiBusy(false); }
                 });
             }
+        }
+
+        private void OpenCloudRomHub()
+        {
+            if (!BluetrumCloudRomHub.EnsureCloudConsent(this, true))
+            {
+                AppendLog("☁️ Bạn đang dùng chế độ Offline. Chọn [Yes] để tham gia Kho ROM Chung và tải ROM.", Color.Orange);
+                return;
+            }
+            using (CloudRomHubForm hub = new CloudRomHubForm())
+                hub.ShowDialog(this);
+        }
+
+        private void TrySyncRomToCloudAsync(string binPath, string flashId)
+        {
+            if (BluetrumCloudRomHub.GetCloudConsent() != 1) return;
+            ThreadPool.QueueUserWorkItem(_ => {
+                try
+                {
+                    bool dup;
+                    string msg;
+                    BluetrumCloudRomHub.UploadRom(binPath, null, flashId, null, out dup, out msg);
+                    AppendLog(msg, dup ? Color.FromArgb(56, 189, 248) : Color.FromArgb(74, 222, 128));
+                }
+                catch (Exception uex)
+                {
+                    AppendLog("☁️ Không thể đồng bộ lên Kho ROM Chung: " + uex.Message, Color.Orange);
+                }
+            });
         }
 
         private void RunWriteRom()
@@ -1459,92 +1965,5 @@ namespace BluetrumTools
             }
         }
 
-        private void ToggleMonitor()
-        {
-            if (monitorRunning)
-            {
-                StopMonitor();
-                return;
-            }
-            string port = SelectedPort();
-            if (port == null) return;
-            try
-            {
-                monitorPort = new SerialPort(port, 115200, Parity.None, 8, StopBits.One);
-                monitorPort.ReadTimeout = 100;
-                monitorPort.Open();
-                monitorRunning = true;
-                btnMonitor.Text = "⏹ ĐANG ĐỌC LOG UART (" + port + " @ 115200) — BẤM ĐỂ DỪNG";
-                btnMonitor.BackColor = Color.FromArgb(217, 119, 6);
-                btnStop.Enabled = true;
-                btnTestWire.Enabled = btnInfo.Enabled = btnReadRom.Enabled = btnWriteRom.Enabled = false;
-                lblStatus.Text = "Đang lắng nghe log UART 115200 trên " + port + "... Hãy bật nguồn mạch DSP!";
-                AppendLog("\r\n--- UART MONITOR (" + port + " @ 115200) — Đang nghe log ---", Color.FromArgb(192, 132, 252));
-
-                ThreadPool.QueueUserWorkItem(_ => {
-                    byte[] buf = new byte[512];
-                    while (monitorRunning && monitorPort != null && monitorPort.IsOpen)
-                    {
-                        try
-                        {
-                            if (monitorPort.BytesToRead > 0)
-                            {
-                                int n = monitorPort.Read(buf, 0, Math.Min(buf.Length, monitorPort.BytesToRead));
-                                StringBuilder sb = new StringBuilder();
-                                for (int i = 0; i < n; i++)
-                                {
-                                    byte b = buf[i];
-                                    if ((b >= 32 && b < 127) || b == 10 || b == 13 || b == 9) sb.Append((char)b);
-                                    else sb.Append('.');
-                                }
-                                string text = sb.ToString();
-                                if (!this.IsDisposed)
-                                {
-                                    this.BeginInvoke((Action)(() => {
-                                        if (rtbLog.IsDisposed) return;
-                                        rtbLog.SelectionStart = rtbLog.TextLength;
-                                        rtbLog.SelectionColor = Color.FromArgb(134, 239, 172);
-                                        rtbLog.AppendText(text);
-                                        rtbLog.ScrollToCaret();
-                                    }));
-                                }
-                            }
-                            else Thread.Sleep(20);
-                        }
-                        catch { Thread.Sleep(50); }
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                AppendLog("✖ Lỗi mở UART Monitor: " + ex.Message, Color.FromArgb(248, 113, 113));
-                StopMonitor();
-            }
-        }
-
-        private void StopMonitor()
-        {
-            monitorRunning = false;
-            if (monitorPort != null)
-            {
-                try { if (monitorPort.IsOpen) monitorPort.Close(); } catch { }
-                try { monitorPort.Dispose(); } catch { }
-                monitorPort = null;
-            }
-            if (!this.IsDisposed)
-            {
-                Action reset = () => {
-                    btnMonitor.Text = "📡 Xem Log DSP AT2862E (115200)";
-                    btnMonitor.BackColor = Color.FromArgb(124, 58, 237);
-                    if (!isBusy)
-                    {
-                        btnTestWire.Enabled = btnInfo.Enabled = btnReadRom.Enabled = btnWriteRom.Enabled = true;
-                        btnStop.Enabled = false;
-                        lblStatus.Text = "Đã dừng UART Monitor.";
-                    }
-                };
-                if (this.InvokeRequired) this.BeginInvoke(reset); else reset();
-            }
-        }
     }
 }

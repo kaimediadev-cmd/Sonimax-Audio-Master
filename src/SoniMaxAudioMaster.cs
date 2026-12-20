@@ -23,9 +23,9 @@ using BluetrumTools;
 [assembly: AssemblyCopyright("Copyright © 2026 SoniMax Audio Technology. All rights reserved.")]
 [assembly: AssemblyTrademark("SoniMax Audio Master™")]
 [assembly: AssemblyCulture("")]
-[assembly: AssemblyVersion("2026.3.0.0")]
-[assembly: AssemblyFileVersion("2026.3.0.0")]
-[assembly: AssemblyInformationalVersion("2026.3.0 Enterprise")]
+[assembly: AssemblyVersion("2026.3.3.0")]
+[assembly: AssemblyFileVersion("2026.3.3.0")]
+[assembly: AssemblyInformationalVersion("2026.3.3 Enterprise")]
 
 namespace SoniMaxAudioMaster
 {
@@ -1191,7 +1191,7 @@ namespace SoniMaxAudioMaster
         public ChipSelectDialog()
         {
             this.Text = "Chọn Dòng Chip Mạch Loa Kéo - SoniMax Audio Master 2026";
-            this.Size = new Size(680, 466);
+            this.Size = new Size(680, 406);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -1211,12 +1211,12 @@ namespace SoniMaxAudioMaster
             pnlHeader.Controls.AddRange(new Control[] { lblTitle, lblSub });
             this.Controls.Add(pnlHeader);
 
-            // Card 1: JieLi AC695N (.ufw)
+            // Card 1: JieLi AC695N - KT0708 (.ufw)
             Panel card1 = CreateChipCard(
-                "1. DÒNG CHIP JIELI AC695N",
+                "1. DÒNG CHIP JIELI AC695N - KT0708",
                 "FILE NẠP .UFW",
                 Color.FromArgb(37, 99, 235),
-                "• Mạch loa kéo H-980, H-980+, K500, K600, Sonimax, Thanh Bình...\n• Đổi tên Bluetooth lên đến 32 ký tự chuẩn slot JieLi\n• Chuẩn hóa tự động âm báo 11,025 Hz (MPEG-2.5 Mono, xóa ID3)\n• Tinh chỉnh DSP KT0708 (đối chiếu truoc.c <-> sau.c)\n• Bảo vệ 6 lớp an toàn CRC16 & đối soát từng byte",
+                "• Mạch loa kéo chip JieLi AC695N + DSP KT0708 / KT0708E (H-980, H-980+, K500, K600...)\n• Đổi tên Bluetooth lên đến 32 ký tự chuẩn slot JieLi\n• Chuẩn hóa tự động âm báo 11,025 Hz (MPEG-2.5 Mono, xóa ID3)\n• Tinh chỉnh & nạp cấu hình DSP KT0708 (.c / .ufw)\n• Bảo vệ 6 lớp an toàn CRC16 & đối soát từng byte",
                 25, 90, 295, 250, 1
             );
 
@@ -1230,50 +1230,6 @@ namespace SoniMaxAudioMaster
             );
 
             this.Controls.AddRange(new Control[] { card1, card2 });
-
-            // Thanh công cụ mở nhanh: Cứu hộ ROM Bluetrum UART & Tách 3 câu TTS
-            Button btnQuickRescue = new Button
-            {
-                Text = "⚡ CỨU HỘ ROM BLUETRUM (UART 1MB)",
-                Location = new Point(25, 354),
-                Size = new Size(305, 42),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(5, 150, 105),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            btnQuickRescue.FlatAppearance.BorderSize = 0;
-            btnQuickRescue.Click += (s, e) => {
-                this.Hide();
-                try
-                {
-                    using (var dlg = new BluetrumTools.BluetrumUartRescueForm())
-                    {
-                        dlg.ShowDialog();
-                    }
-                }
-                finally
-                {
-                    if (!this.IsDisposed) { this.Show(); this.Activate(); }
-                }
-            };
-
-            Button btnQuickTts = new Button
-            {
-                Text = "✂ TÁCH NHANH 3 CÂU TTS (.WAV)",
-                Location = new Point(345, 354),
-                Size = new Size(295, 42),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(2, 132, 199),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            btnQuickTts.FlatAppearance.BorderSize = 0;
-            btnQuickTts.Click += (s, e) => RunQuickTtsSplit(this);
-
-            this.Controls.AddRange(new Control[] { btnQuickRescue, btnQuickTts });
         }
 
         public static void RunQuickTtsSplit(Form owner)
@@ -1327,7 +1283,7 @@ namespace SoniMaxAudioMaster
     // ==================== HỆ THỐNG CẬP NHẬT TỰ ĐỘNG GITHUB / SERVER ====================
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "2026.3.0";
+        public const string CurrentVersion = "2026.3.3";
         public const string GitHubRawUpdateUrl = "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/version.json";
         public const string ServerUpdateUrl = "https://sonimax-auth-api.kaimedia-dev.workers.dev/api?action=check_update";
 
@@ -1853,7 +1809,7 @@ namespace SoniMaxAudioMaster
                 }
 
                 // Chân trang phiên bản & bản quyền
-                g.DrawString("v2026.3.0 Enterprise  •  SoniMax Guard Native Active", fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), 28, 304);
+                g.DrawString("v2026.3.3 Enterprise  •  SoniMax Guard Native Active", fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), 28, 304);
                 string copy = "© 2026 SoniMax Audio Technology";
                 SizeF cSize = g.MeasureString(copy, fFoot);
                 g.DrawString(copy, fFoot, new SolidBrush(Color.FromArgb(100, 116, 139)), this.Width - 28 - cSize.Width, 304);
@@ -2037,8 +1993,8 @@ namespace SoniMaxAudioMaster
             btnChipAc695n = new Button
             {
                 Text = "JieLi AC695N (.ufw)",
-                Location = new Point(394, 13),
-                Size = new Size(134, 36),
+                Location = new Point(532, 13),
+                Size = new Size(138, 36),
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 8.25F, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -2062,8 +2018,8 @@ namespace SoniMaxAudioMaster
             btnChipJx5918 = new Button
             {
                 Text = "JX5918 (.upd)",
-                Location = new Point(534, 13),
-                Size = new Size(130, 36),
+                Location = new Point(678, 13),
+                Size = new Size(132, 36),
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 8.25F, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -2081,34 +2037,6 @@ namespace SoniMaxAudioMaster
                 if (currentChipType != 2) {
                     btnChipJx5918.BackColor = Color.FromArgb(248, 250, 252);
                     btnChipJx5918.ForeColor = clrTextSub;
-                }
-            };
-
-            Button btnUartRescue = new Button
-            {
-                Text = "⚡ Cứu Hộ ROM",
-                Location = new Point(670, 13),
-                Size = new Size(140, 36),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(5, 150, 105),
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 8.25F, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Cursor = Cursors.Hand
-            };
-            btnUartRescue.FlatAppearance.BorderSize = 0;
-            btnUartRescue.Click += (s, e) => {
-                this.Hide();
-                try
-                {
-                    using (var dlg = new BluetrumTools.BluetrumUartRescueForm())
-                    {
-                        dlg.ShowDialog();
-                    }
-                }
-                finally
-                {
-                    if (!this.IsDisposed) { this.Show(); this.Activate(); }
                 }
             };
 
@@ -2141,7 +2069,8 @@ namespace SoniMaxAudioMaster
 
             ContextMenuStrip cmsAccount = new ContextMenuStrip();
             cmsAccount.Font = new Font("Segoe UI", 9F);
-            cmsAccount.RenderMode = ToolStripRenderMode.System;
+            cmsAccount.BackColor = Color.White;
+            cmsAccount.Renderer = new ToolStripProfessionalRenderer(new SoftMenuColorTable());
 
             ToolStripMenuItem miUser = new ToolStripMenuItem("Tài khoản: " + currentUserEmail);
             miUser.Enabled = false;
@@ -2199,7 +2128,7 @@ namespace SoniMaxAudioMaster
                 cmsAccount.Show(btnSettings, new Point(btnSettings.Width - cmsAccount.PreferredSize.Width, btnSettings.Height + 2));
             };
 
-            pnlTop.Controls.AddRange(new Control[] { lblTitle, lblSub, btnChipAc695n, btnChipJx5918, btnUartRescue, btnSettings });
+            pnlTop.Controls.AddRange(new Control[] { lblTitle, lblSub, btnChipAc695n, btnChipJx5918, btnSettings });
             this.Controls.Add(pnlTop);
 
             // ==================== 1. FIRMWARE GỐC & BLUETOOTH ====================
@@ -4469,6 +4398,8 @@ namespace SoniMaxAudioMaster
                     }
                 }
 
+                BluetrumTools.BluetrumCloudRomHub.CurrentUserEmail = auth.Email;
+
                 // 3. Màn hình hỏi chọn dòng Chip khi vào Tools (AC695N .ufw vs JX5918 .upd)
                 int chosenChip = 1; // Mặc định 1: AC695N
                 using (ChipSelectDialog chipDlg = new ChipSelectDialog())
@@ -5297,5 +5228,17 @@ namespace SoniMaxAudioMaster
             this.Controls.Add(btnSave);
             this.Controls.Add(btnCancel);
         }
+    }
+
+    internal class SoftMenuColorTable : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected { get { return Color.FromArgb(226, 232, 240); } }
+        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(226, 232, 240); } }
+        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(226, 232, 240); } }
+        public override Color MenuItemBorder { get { return Color.FromArgb(203, 213, 225); } }
+        public override Color ToolStripDropDownBackground { get { return Color.White; } }
+        public override Color ImageMarginGradientBegin { get { return Color.FromArgb(248, 250, 252); } }
+        public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(248, 250, 252); } }
+        public override Color ImageMarginGradientEnd { get { return Color.FromArgb(248, 250, 252); } }
     }
 }
