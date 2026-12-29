@@ -10,13 +10,20 @@ android {
         applicationId "com.sonimax.awbstudio"
         minSdk 24
         targetSdk 34
-        versionCode 8
-        versionName "1.7.0"
+        versionCode 9
+        versionName "2.0.0"
     }
 
     buildTypes {
+        debug {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     compileOptions {

@@ -4,9 +4,12 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.hardware.usb.UsbConstants;
@@ -23,6 +26,8 @@ import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Debug;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -39,7 +44,23 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends AppCompatActivity {
     private static final String ACTION_USB_PERMISSION = "com.sonimax.awbstudio.USB_PERMISSION";
@@ -58,6 +79,13 @@ public class MainActivity extends AppCompatActivity {
     // Native Built-in Mic (bypasses Android USB Audio OTG routing automatically!)
     private AudioRecord audioRecord;
     private volatile boolean micRunning = false;
+
+    // SoniMax Shield: Native License & In-Memory AES-256 Decrypted Payload
+    private static final String AUTH_API_URL = "https://sonimax-auth-api.kaimedia-dev.workers.dev/";
+    private static final String PREF_NAME = "sm_shield_vault";
+    private volatile boolean licenseVerified = false;
+    private volatile byte[] decryptedStudioBytes = null;
+    private volatile String activePartnerName = "";
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
@@ -92,6 +120,7 @@ public class MainActivity extends AppCompatActivity {
             registerReceiver(usbReceiver, filter);
         }
 
+        WebView.setWebContentsDebuggingEnabled(false);
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#070d16"));
         setContentView(webView);
@@ -100,7 +129,7 @@ public class MainActivity extends AppCompatActivity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
-        ws.setAllowFileAccess(true);
+        ws.setAllowFileAccess(false);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setBuiltInZoomControls(true);
@@ -114,7 +143,23 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                String path = uri.getPath();
+                if ("/secure/gate.html".equals(path)) {
+                    byte[] gate = buildGateHtml().getBytes(StandardCharsets.UTF_8);
+                    return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(gate));
+                }
+                if ("/secure/studio.html".equals(path)) {
+                    if (licenseVerified && decryptedStudioBytes != null && !Debug.isDebuggerConnected() && "com.sonimax.awbstudio".equals(getPackageName())) {
+                        return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(decryptedStudioBytes));
+                    }
+                    byte[] denied = "<html><body style='background:#050a12;color:#f87171;font-family:sans-serif;padding:40px;text-align:center'><h2>403 - SONIMAX SHIELD LOCKED</h2></body></html>".getBytes(StandardCharsets.UTF_8);
+                    return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(denied));
+                }
+                if (path != null && path.contains("dsp_core.bin")) {
+                    return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return assetLoader.shouldInterceptRequest(uri);
             }
         });
 
@@ -139,7 +184,135 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.addJavascriptInterface(new AndroidUsbBridge(), "AndroidUsbHid");
-        webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+        webView.loadUrl("https://appassets.androidplatform.net/secure/gate.html");
+    }
+
+    private String getAndroidHwid() {
+        try {
+            @SuppressLint("HardwareIds")
+            String aid = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (aid == null) aid = "UNKNOWN";
+            String raw = aid + "|" + Build.BRAND + "|" + Build.MODEL + "|" + Build.HARDWARE + "|SM2026";
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder("SM-AND-");
+            for (int i = 0; i < 6; i++) sb.append(String.format("%02X", dig[i] & 0xFF));
+            return sb.toString();
+        } catch (Exception e) {
+            return "SM-AND-FALLBACK";
+        }
+    }
+
+    private byte[] deriveAesKey() throws Exception {
+        byte[] a = new byte[]{
+            (byte)0x53,(byte)0x6F,(byte)0x6E,(byte)0x69,(byte)0x4D,(byte)0x61,(byte)0x78,(byte)0x21,
+            (byte)0x41,(byte)0x57,(byte)0x42,(byte)0x5F,(byte)0x32,(byte)0x30,(byte)0x32,(byte)0x36,
+            (byte)0x9A,(byte)0x7C,(byte)0xE1,(byte)0x44,(byte)0xB2,(byte)0x19,(byte)0x88,(byte)0x5D,
+            (byte)0x3E,(byte)0xF0,(byte)0x12,(byte)0x6B,(byte)0xC4,(byte)0x27,(byte)0xA9,(byte)0x55
+        };
+        byte[] b = new byte[]{
+            (byte)0x11,(byte)0x29,(byte)0x3B,(byte)0x4D,(byte)0x5F,(byte)0x71,(byte)0x83,(byte)0x95,
+            (byte)0xA7,(byte)0xB9,(byte)0xCB,(byte)0xDD,(byte)0xEF,(byte)0x02,(byte)0x14,(byte)0x26,
+            (byte)0x38,(byte)0x4A,(byte)0x5C,(byte)0x6E,(byte)0x70,(byte)0x82,(byte)0x94,(byte)0xA6,
+            (byte)0xB8,(byte)0xCA,(byte)0xDC,(byte)0xEE,(byte)0x01,(byte)0x13,(byte)0x25,(byte)0x37
+        };
+        byte[] mix = new byte[32];
+        for (int i = 0; i < 32; i++) mix[i] = (byte) (a[i] ^ b[i]);
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(mix);
+        md.update(getPackageName().getBytes(StandardCharsets.UTF_8));
+        return md.digest();
+    }
+
+    private boolean decryptCoreToMemory() {
+        try {
+            if (Debug.isDebuggerConnected()) return false;
+            if (!"com.sonimax.awbstudio".equals(getPackageName())) return false;
+            InputStream is = getAssets().open("dsp_core.bin");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+            is.close();
+            byte[] enc = bos.toByteArray();
+            if (enc.length < 32) return false;
+            byte[] iv = new byte[16];
+            System.arraycopy(enc, 0, iv, 0, 16);
+            byte[] ct = new byte[enc.length - 16];
+            System.arraycopy(enc, 16, ct, 0, ct.length);
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(deriveAesKey(), "AES"), new IvParameterSpec(iv));
+            decryptedStudioBytes = cipher.doFinal(ct);
+            return decryptedStudioBytes != null && decryptedStudioBytes.length > 1024;
+        } catch (Exception e) {
+            decryptedStudioBytes = null;
+            return false;
+        }
+    }
+
+    private String xorEncode(String s) {
+        byte[] data = s.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[data.length];
+        for (int i = 0; i < data.length; i++) out[i] = (byte) (data[i] ^ (0x5A + (i % 17)));
+        return Base64.encodeToString(out, Base64.NO_WRAP);
+    }
+
+    private String xorDecode(String b64) {
+        if (b64 == null || b64.isEmpty()) return "";
+        try {
+            byte[] data = Base64.decode(b64, Base64.NO_WRAP);
+            byte[] out = new byte[data.length];
+            for (int i = 0; i < data.length; i++) out[i] = (byte) (data[i] ^ (0x5A + (i % 17)));
+            return new String(out, StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+
+    private String buildGateHtml() {
+        SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+        String savedEmail = xorDecode(sp.getString("e", ""));
+        String savedPass = xorDecode(sp.getString("p", ""));
+        String hwid = getAndroidHwid();
+        String escE = savedEmail.replace("\\", "\\\\").replace("'", "\\'").replace("<", "");
+        String escP = savedPass.replace("\\", "\\\\").replace("'", "\\'").replace("<", "");
+        return "<!DOCTYPE html><html lang='vi'><head><meta charset='UTF-8'>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no'>"
+            + "<style>*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif}body{margin:0;min-height:100vh;"
+            + "background:radial-gradient(circle at 50% 20%,#0c203a,#050a12 75%);color:#e2e8f0;display:flex;align-items:center;"
+            + "justify-content:center;padding:18px}.box{width:100%;max-width:400px;background:rgba(10,20,34,.96);"
+            + "border:1px solid rgba(56,189,248,.42);border-radius:16px;padding:24px 20px;box-shadow:0 16px 46px rgba(0,0,0,.8)}"
+            + "h2{margin:0 0 6px;font-size:18px;color:#38bdf8;text-align:center;letter-spacing:.5px}"
+            + ".sub{margin:0 0 16px;font-size:12px;color:#94a3b8;text-align:center}"
+            + ".hw{display:flex;align-items:center;justify-content:space-between;background:#040912;border:1px dashed rgba(56,189,248,.35);"
+            + "border-radius:8px;padding:8px 10px;margin-bottom:14px;font-family:monospace;font-size:12px;color:#fbbf24}"
+            + ".hw button{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:700}"
+            + "label{display:block;font-size:12px;color:#bae6fd;font-weight:700;margin:0 0 5px}"
+            + "input{width:100%;padding:11px 12px;margin-bottom:12px;border-radius:9px;border:1px solid rgba(56,189,248,.34);"
+            + "background:#060e1a;color:#f8fafc;font-size:14px;outline:none}input:focus{border-color:#22d3ee}"
+            + ".btn{width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#0284c7,#0891b2);"
+            + "color:#fff;font-size:14px;font-weight:800;letter-spacing:.4px}.btn:disabled{opacity:.55}"
+            + ".err{display:none;background:rgba(153,27,27,.38);border:1px solid rgba(248,113,113,.6);color:#fecaca;"
+            + "border-radius:9px;padding:10px;font-size:12.5px;margin-bottom:12px;white-space:pre-line}"
+            + ".ft{margin-top:14px;font-size:11px;color:#64748b;text-align:center}</style></head><body>"
+            + "<div class='box'><h2>🛡 SONIMAX AWB STUDIO</h2>"
+            + "<p class='sub'>Bản quyền chính hãng • SoniMax Shield™ AES-256</p>"
+            + "<div class='hw'><span>HWID: <b>" + hwid + "</b></span><button onclick=\"AndroidUsbHid.copyText('" + hwid + "');this.textContent='✓ Đã copy'\">📋 Copy</button></div>"
+            + "<div id='err' class='err'></div>"
+            + "<label>Gmail / Tài khoản bản quyền</label><input id='em' type='email' placeholder='example@gmail.com'>"
+            + "<label>Mật khẩu</label><input id='pw' type='password' placeholder='••••••••'>"
+            + "<button id='go' class='btn' onclick='doLogin()'>🔐 XÁC THỰC & MỞ KHÓA</button>"
+            + "<div class='ft'>Yêu cầu kết nối mạng khi mở app để xác thực bản quyền</div></div>"
+            + "<script>"
+            + "document.getElementById('em').value='" + escE + "';document.getElementById('pw').value='" + escP + "';"
+            + "function doLogin(){var e=document.getElementById('em').value.trim(),p=document.getElementById('pw').value.trim();"
+            + "var b=document.getElementById('go'),er=document.getElementById('err');"
+            + "if(!e||!p){er.textContent='Vui lòng nhập đầy đủ Gmail và Mật khẩu!';er.style.display='block';return;}"
+            + "er.style.display='none';b.disabled=true;b.textContent='⏳ Đang xác thực với máy chủ SoniMax...';"
+            + "AndroidUsbHid.login(e,p);}"
+            + "window.onAuthResult=function(ok,msg){var b=document.getElementById('go'),er=document.getElementById('err');"
+            + "if(ok){b.textContent='✅ Đang giải mã DSP Core...';location.replace('https://appassets.androidplatform.net/secure/studio.html');}"
+            + "else{b.disabled=false;b.textContent='🔐 XÁC THỰC & MỞ KHÓA';er.textContent=msg;er.style.display='block';}};"
+            + "if(document.getElementById('em').value&&document.getElementById('pw').value){setTimeout(doLogin,180);}"
+            + "</script></body></html>";
     }
 
     @Override
@@ -359,7 +532,92 @@ public class MainActivity extends AppCompatActivity {
 
     private class AndroidUsbBridge {
         @JavascriptInterface
+        public boolean isLicensed() {
+            return licenseVerified && decryptedStudioBytes != null;
+        }
+
+        @JavascriptInterface
+        public String getHwid() {
+            return getAndroidHwid();
+        }
+
+        @JavascriptInterface
+        public void copyText(String txt) {
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("HWID", txt));
+            });
+        }
+
+        @JavascriptInterface
+        public void login(final String email, final String pass) {
+            new Thread(() -> {
+                try {
+                    String hwid = getAndroidHwid();
+                    String q = AUTH_API_URL + "?action=login"
+                            + "&email=" + URLEncoder.encode(email, "UTF-8")
+                            + "&password=" + URLEncoder.encode(pass, "UTF-8")
+                            + "&hwid=" + URLEncoder.encode(hwid, "UTF-8");
+                    HttpURLConnection conn = (HttpURLConnection) new URL(q).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(10000);
+                    conn.setUseCaches(false);
+                    int code = conn.getResponseCode();
+                    InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                    BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    conn.disconnect();
+
+                    JSONObject json = new JSONObject(sb.toString());
+                    String status = json.optString("status", "error");
+                    String msg = json.optString("message", "Lỗi xác thực bản quyền!");
+                    if ("active".equals(status)) {
+                        if (!decryptCoreToMemory()) {
+                            postAuthResult(false, "Lỗi toàn vẹn ứng dụng (SoniMax Shield Tamper Check)!");
+                            return;
+                        }
+                        licenseVerified = true;
+                        activePartnerName = json.optString("partnerName", email);
+                        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                                .putString("e", xorEncode(email))
+                                .putString("p", xorEncode(pass))
+                                .apply();
+                        postAuthResult(true, activePartnerName);
+                    } else {
+                        licenseVerified = false;
+                        decryptedStudioBytes = null;
+                        postAuthResult(false, msg);
+                    }
+                } catch (Exception e) {
+                    licenseVerified = false;
+                    decryptedStudioBytes = null;
+                    postAuthResult(false, "Không thể kết nối máy chủ bản quyền SoniMax!\nVui lòng bật 4G/Wi-Fi và thử lại.");
+                }
+            }, "SoniMax-Auth").start();
+        }
+
+        private void postAuthResult(boolean ok, String msg) {
+            String safe = JSONObject.quote(msg == null ? "" : msg);
+            runOnUiThread(() -> webView.evaluateJavascript("window.onAuthResult && window.onAuthResult(" + ok + "," + safe + ")", null));
+        }
+
+        @JavascriptInterface
+        public void logout() {
+            licenseVerified = false;
+            decryptedStudioBytes = null;
+            stopNativeBuiltinMic();
+            closeUsbHidDevice();
+            getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().clear().apply();
+            runOnUiThread(() -> webView.loadUrl("https://appassets.androidplatform.net/secure/gate.html"));
+        }
+
+        @JavascriptInterface
         public String connect() {
+            if (!licenseVerified) return "Ứng dụng chưa kích hoạt bản quyền SoniMax!";
             UsbDevice dev = findAt2862Device();
             if (dev == null) return "Không thấy mạch AT2862E (VID 1234:1229)! Hãy kiểm tra cáp OTG & bật nguồn loa.";
             if (!usbManager.hasPermission(dev)) {
@@ -373,6 +631,7 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void sendChunk(String hex) {
+            if (!licenseVerified) return;
             if (usbConn == null || hex == null || hex.length() < 2) return;
             int n = hex.length() / 2;
             byte[] data = new byte[n];
@@ -391,6 +650,7 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public String startBuiltinMic() {
+            if (!licenseVerified) return "Ứng dụng chưa kích hoạt bản quyền SoniMax!";
             return startNativeBuiltinMic();
         }
 
