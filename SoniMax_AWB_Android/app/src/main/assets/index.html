@@ -1100,12 +1100,42 @@ async function restoreAllOriginal() {
   toast('✅ ĐÃ KHÔI PHỤC TOÀN BỘ GROUP VỀ NGUYÊN BẢN GỐC!');
 }
 
+function applySysFromF0(f0) {
+  const setSm = (cmd, sub, v) => {
+    if (v === undefined || v > 127) return;
+    const el = document.getElementById(`sm_${cmd}_${sub}`);
+    if (el) { el.value = v; syncRangeFill(el); updVolDb(`smv_${cmd}_${sub}`, v); }
+  };
+  // Exact verified byte map of xieyi_0 (0xF0) bytes 6..20 + tail!
+  setSm(0x10, 0, f0[6]);  // ADC2
+  setSm(0x11, 0, f0[7]);  // ADC3
+  setSm(0x12, 1, f0[8]);  // I2S_L
+  setSm(0x13, 1, f0[9]);  // I2S_R
+  setSm(0x15, 0, f0[12]); // Dry
+  setSm(0x16, 0, f0[13]); // Wet
+  setSm(0x17, 0, f0[14]); // Mic -> DAC X
+  setSm(0x18, 0, f0[15]); // Mic -> DAC LR
+  setSm(0x19, 0, f0[16]); // Music -> DAC X
+  setSm(0x1A, 0, f0[17]); // Music -> DAC LR
+  setSm(0x1B, 0, f0[18]); // DACX
+  setSm(0x1C, 0, f0[19]); // DACL
+  if (f0.length >= 250) {
+    setSm(0x1F, 1, f0[229]); // ADC0
+    setSm(0x28, 0, f0[230]); // MP3 -> DAC X
+    setSm(0x29, 0, f0[231]); // MP3 -> DAC LR
+    setSm(0x26, 0, f0[232]); // GTR -> DAC X
+    setSm(0x27, 0, f0[233]); // GTR -> DAC LR
+    setSm(0x3E, 0, f0[19]);  // DACR (mirrors DACL if separate byte absent)
+  }
+}
+
 async function syncAllFromBoard(saveAsOriginal = false) {
   if (!awb.mode) { toast('Hãy bấm [🔌 Type-C (PC)] hoặc [📱 Type-C (Android)] trước!'); return; }
   // Read 0xF0 (System + Echo/Reverb params + Echo EQ @ 109 + Reverb EQ @ 159)
   const f0 = await sendAwbFrame(new Uint8Array([0xEB, 0x90, 0x07, 0x00, 0xF0, 0x00, 0x00, 0x00]), true);
   if (f0 && f0.length >= 210) {
     const dv0 = new DataView(f0.buffer, f0.byteOffset, f0.byteLength);
+    applySysFromF0(f0);
     // Echo/Reverb/Dir Volumes (0..127, 103 = 0.0 dB)
     const revV = f0[10], echoV = f0[11], dirV = f0[20];
     document.getElementById('fxEchoVol').value = echoV; updVolDb('fxEchoVolV', echoV);
@@ -1878,6 +1908,7 @@ async function importAwbBin(inp) {
   // Apply parsed blocks to UI!
   if (found[0xF0] && found[0xF0].length >= 210) {
     const f0 = found[0xF0], dv0 = new DataView(f0.buffer);
+    applySysFromF0(f0);
     const revV = f0[10], echoV = f0[11], dirV = f0[20];
     document.getElementById('fxEchoVol').value = echoV; updVolDb('fxEchoVolV', echoV);
     document.getElementById('fxRevVol').value = revV;   updVolDb('fxRevVolV', revV);
