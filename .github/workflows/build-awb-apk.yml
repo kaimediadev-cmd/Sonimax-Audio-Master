@@ -1,0 +1,50 @@
+name: Build SoniMax AWB Studio APK
+
+on:
+  push:
+    paths:
+      - 'SoniMax_AWB_Android/**'
+      - '.github/workflows/build-awb-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK (Signed & Ready to Install)
+        working-directory: SoniMax_AWB_Android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp SoniMax_AWB_Android/app/build/outputs/apk/debug/app-debug.apk SoniMax_AWB_Studio.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoniMax_AWB_Studio_APK
+          path: SoniMax_AWB_Studio.apk
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: awb-apk-v1.0.0
+          name: SoniMax AWB Studio APK v1.0.0
+          body: "SoniMax AWB Studio (AT2862E) Android APK — Native UsbManager HID (VID 1234:1229) + Phone Mic Feedback Hunter + 1-Tap Cut."
+          files: SoniMax_AWB_Studio.apk

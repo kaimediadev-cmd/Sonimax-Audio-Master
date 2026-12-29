@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AT2862E / AWB AudioDevice: VID 0x1234 (4660), PID 0x1229 (4649) -->
+    <usb-device vendor-id="4660" product-id="4649" />
+</resources>
