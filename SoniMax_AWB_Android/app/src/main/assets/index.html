@@ -141,7 +141,8 @@
     body:not(.force-pc) footer.dsp-bar { display: none; }
     body:not(.force-pc) { padding-bottom: 12px; }
   }
-  body.force-pc { min-width: 1060px; width: 100%; }
+  body.force-pc { width: 100%; min-width: 0; }
+  body.force-pc.pc-portrait { min-width: 1020px; }
   body.force-pc nav.tabs { justify-content: center; }
 
   /* Hardware Mixer Row with Twin LED + Metallic Fader + Recessed LCD Readout */
@@ -2046,12 +2047,20 @@ function sendDrc() {
 function applyViewMode(isPc) {
   const vp = document.getElementById('vpMeta');
   const btn = document.getElementById('btnViewMode');
+  const sw = Math.min(window.screen.width || 900, window.screen.availWidth || 900);
   if (isPc) {
     document.body.classList.add('force-pc');
-    if (vp) vp.setAttribute('content', 'width=1060, maximum-scale=3.0, user-scalable=yes');
+    if (sw >= 820) {
+      document.body.classList.remove('pc-portrait');
+      if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes');
+    } else {
+      document.body.classList.add('pc-portrait');
+      const sc = Math.max(0.32, Math.min(1, sw / 1020)).toFixed(3);
+      if (vp) vp.setAttribute('content', `width=1020, initial-scale=${sc}, maximum-scale=3.0, user-scalable=yes`);
+    }
     if (btn) btn.textContent = '📱 Chế độ Mobile';
   } else {
-    document.body.classList.remove('force-pc');
+    document.body.classList.remove('force-pc', 'pc-portrait');
     if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes');
     if (btn) btn.textContent = '🖥 Chế độ PC';
   }
