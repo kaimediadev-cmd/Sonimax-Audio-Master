@@ -398,5 +398,11 @@ public class MainActivity extends AppCompatActivity {
         public void stopBuiltinMic() {
             stopNativeBuiltinMic();
         }
+
+        @JavascriptInterface
+        public int getScreenWidthDp() {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            return Math.round(dm.widthPixels / dm.density);
+        }
     }
 }
