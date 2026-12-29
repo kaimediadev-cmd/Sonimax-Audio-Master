@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta id="vpMeta" name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes">
 <meta name="theme-color" content="#0f172a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -137,10 +137,12 @@
   .grid2 > .card { margin-bottom: 0; overflow: hidden; }
   .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   @media (max-width: 820px) {
-    .grid2, .grid3 { grid-template-columns: 1fr; }
-    footer.dsp-bar { display: none; }
-    body { padding-bottom: 12px; }
+    body:not(.force-pc) .grid2, body:not(.force-pc) .grid3 { grid-template-columns: 1fr; }
+    body:not(.force-pc) footer.dsp-bar { display: none; }
+    body:not(.force-pc) { padding-bottom: 12px; }
   }
+  body.force-pc { min-width: 1180px; }
+  body.force-pc nav.tabs { justify-content: center; }
 
   /* Hardware Mixer Row with Twin LED + Metallic Fader + Recessed LCD Readout */
   .ctrl-row { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; min-width: 0; }
@@ -291,6 +293,7 @@
     <button id="btnDisc" class="btn-red" style="display:none" onclick="disconnectDev()">⏹ Ngắt</button>
     <button class="btn-green" onclick="syncAllFromBoard(false)">📥 Đọc mạch</button>
     <button id="btnRestoreAll" class="btn-amber" onclick="restoreAllOriginal()" disabled title="Khôi phục toàn bộ EQ + Eff + Sys của Group đang chọn về lúc mới cắm mạch">↩ Khôi phục TOÀN BỘ gốc</button>
+    <button id="btnViewMode" class="btn-slate" onclick="togglePcMode()" title="Chuyển giữa giao diện Điện thoại và giao diện PC rộng bao quát">🖥 Chế độ PC</button>
   </div>
 </header>
 
@@ -2040,9 +2043,31 @@ function sendDrc() {
   deb(() => sendAwbFrame(raw));
 }
 
+function applyViewMode(isPc) {
+  const vp = document.getElementById('vpMeta');
+  const btn = document.getElementById('btnViewMode');
+  if (isPc) {
+    document.body.classList.add('force-pc');
+    if (vp) vp.setAttribute('content', 'width=1200, initial-scale=0.33, maximum-scale=3.0, user-scalable=yes');
+    if (btn) btn.textContent = '📱 Chế độ Mobile';
+  } else {
+    document.body.classList.remove('force-pc');
+    if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes');
+    if (btn) btn.textContent = '🖥 Chế độ PC';
+  }
+  localStorage.setItem('sonimax_pc_mode', isPc ? '1' : '0');
+  setTimeout(() => { drawEqCanvas(); drawFbCanvas(); }, 120);
+}
+function togglePcMode() {
+  const next = !document.body.classList.contains('force-pc');
+  applyViewMode(next);
+  toast(next ? '🖥 Đã chuyển sang Giao diện PC bao quát (vuốt phóng to/thu nhỏ thoải mái)!' : '📱 Đã chuyển về Giao diện Điện thoại!');
+}
+
 if (window.AndroidUsbHid) {
   const bPc = document.getElementById('btnPcHid'); if (bPc) bPc.style.display = 'none';
 }
+if (localStorage.getItem('sonimax_pc_mode') === '1') applyViewMode(true);
 buildSysMixerUi();
 initAllRangeFills();
 renderEqPills(); loadEqControls(); drawEqCanvas(); drawFbCanvas();
