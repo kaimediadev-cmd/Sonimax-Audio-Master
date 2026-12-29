@@ -108,7 +108,7 @@
     box-shadow: 0 0 16px rgba(56,189,248,.32), inset 0 1px 0 rgba(186,230,253,.35);
   }
 
-  main { max-width: 1180px; margin: 0 auto; padding: 14px; }
+  main { width: 100%; max-width: 100%; margin: 0 auto; padding: 12px 16px; }
   .panel { display: none; }
   .panel.active { display: block; }
 
@@ -141,7 +141,7 @@
     body:not(.force-pc) footer.dsp-bar { display: none; }
     body:not(.force-pc) { padding-bottom: 12px; }
   }
-  body.force-pc { min-width: 1180px; }
+  body.force-pc { min-width: 1060px; width: 100%; }
   body.force-pc nav.tabs { justify-content: center; }
 
   /* Hardware Mixer Row with Twin LED + Metallic Fader + Recessed LCD Readout */
@@ -2048,7 +2048,7 @@ function applyViewMode(isPc) {
   const btn = document.getElementById('btnViewMode');
   if (isPc) {
     document.body.classList.add('force-pc');
-    if (vp) vp.setAttribute('content', 'width=1200, initial-scale=0.33, maximum-scale=3.0, user-scalable=yes');
+    if (vp) vp.setAttribute('content', 'width=1060, maximum-scale=3.0, user-scalable=yes');
     if (btn) btn.textContent = '📱 Chế độ Mobile';
   } else {
     document.body.classList.remove('force-pc');
@@ -2056,8 +2056,15 @@ function applyViewMode(isPc) {
     if (btn) btn.textContent = '🖥 Chế độ PC';
   }
   localStorage.setItem('sonimax_pc_mode', isPc ? '1' : '0');
-  setTimeout(() => { drawEqCanvas(); drawFbCanvas(); }, 120);
+  setTimeout(() => { drawEqCanvas(); drawFbCanvas(); }, 180);
 }
+window.addEventListener('resize', () => { drawEqCanvas(); drawFbCanvas(); });
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    if (document.body.classList.contains('force-pc')) applyViewMode(true);
+    else { drawEqCanvas(); drawFbCanvas(); }
+  }, 240);
+});
 function togglePcMode() {
   const next = !document.body.classList.contains('force-pc');
   applyViewMode(next);
