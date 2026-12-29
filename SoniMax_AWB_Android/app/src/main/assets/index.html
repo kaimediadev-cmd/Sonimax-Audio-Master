@@ -88,13 +88,16 @@
 
   /* Pro Console Navigation Bar */
   nav.tabs {
-    display: flex; overflow-x: auto; gap: 7px; padding: 9px 14px;
+    display: flex; overflow-x: auto; gap: 7px; padding: 9px 12px;
     background: rgba(8,15,26,.9); border-bottom: 1px solid rgba(56,189,248,.16);
-    scrollbar-width: none; justify-content: center;
+    scrollbar-width: none; justify-content: flex-start; -webkit-overflow-scrolling: touch;
+  }
+  @media (min-width: 980px) {
+    nav.tabs { justify-content: center; }
   }
   nav.tabs::-webkit-scrollbar { display: none; }
   .tab-btn {
-    flex: 1 0 auto; max-width: 190px; justify-content: center;
+    flex: 0 0 auto; justify-content: center;
     background: linear-gradient(180deg, rgba(17,30,48,.82), rgba(10,19,32,.92));
     color: var(--muted); border: 1px solid rgba(56,189,248,.16);
     padding: 8px 13px; border-radius: 7px; font-size: 12.5px; font-weight: 700; white-space: nowrap;
@@ -135,6 +138,8 @@
   .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   @media (max-width: 820px) {
     .grid2, .grid3 { grid-template-columns: 1fr; }
+    footer.dsp-bar { display: none; }
+    body { padding-bottom: 12px; }
   }
 
   /* Hardware Mixer Row with Twin LED + Metallic Fader + Recessed LCD Readout */
@@ -281,7 +286,7 @@
     <span id="connBadge" class="badge">Chưa kết nối</span>
   </div>
   <div class="hdr-btns">
-    <button class="btn-blue" onclick="connectWebHid()">🔌 Type-C (PC)</button>
+    <button id="btnPcHid" class="btn-blue" onclick="connectWebHid()">🔌 Type-C (PC)</button>
     <button class="btn-purple" onclick="connectWebUsb()">📱 Type-C (Android)</button>
     <button id="btnDisc" class="btn-red" style="display:none" onclick="disconnectDev()">⏹ Ngắt</button>
     <button class="btn-green" onclick="syncAllFromBoard(false)">📥 Đọc mạch</button>
@@ -1393,7 +1398,7 @@ function drawEqCanvas() {
 // 4. BUILT-IN FEEDBACK HUNTER + 1-TAP CUT INTO AT2862E MIC EQ (0x4A)
 // ============================================================================
 const fbState = {
-  active: false, ctx: null, analyser: null, stream: null, raf: 0,
+  active: false, nativeMic: false, sr: 48000, fftSize: 8192, ctx: null, analyser: null, stream: null, raf: 0,
   minHz: 400, thr: 12, minDb: -110, learnLeft: 0, learnTotal: 18, learnEnvPeak: -160, hasBase: false,
   baseSum: null, baseDb: null, diffDb: null, peakDiffDb: null,
   prevBin: -1, streak: 0, frozenHz: 0, frozenGain: 0, isLive: false
@@ -1407,16 +1412,33 @@ async function toggleFeedbackMic() {
   const btn = document.getElementById('btnMicToggle');
   if (fbState.active) {
     fbState.active = false; cancelAnimationFrame(fbState.raf);
+    if (fbState.nativeMic && window.AndroidUsbHid) { try { window.AndroidUsbHid.stopBuiltinMic(); } catch {} }
+    fbState.nativeMic = false;
     if (fbState.stream) fbState.stream.getTracks().forEach(t => t.stop());
     if (fbState.ctx) fbState.ctx.close();
     btn.textContent = '🎙 BẬT MIC DÒ HÚ'; btn.className = 'btn-green'; return;
+  }
+  // Inside Android APK: ALWAYS use Native Built-in Mic (AudioRecord.setPreferredDevice(TYPE_BUILTIN_MIC))
+  // so plugging in OTG USB Audio (AT2862E) NEVER disables the phone's microphone!
+  if (window.AndroidUsbHid && window.AndroidUsbHid.startBuiltinMic) {
+    const res = window.AndroidUsbHid.startBuiltinMic();
+    if (res !== 'OK') { toast(res); return; }
+    fbState.active = true; fbState.nativeMic = true; fbState.sr = 48000; fbState.fftSize = 8192;
+    const n = 2800;
+    fbState.baseSum = new Float32Array(n); fbState.baseDb = new Float32Array(n).fill(-110);
+    fbState.diffDb = new Float32Array(n); fbState.peakDiffDb = new Float32Array(n);
+    btn.textContent = '⏹ TẮT MIC DÒ HÚ'; btn.className = 'btn-red';
+    startBaselineLearn();
+    toast('🎙 Đang thu bằng MIC TÍCH HỢP điện thoại (bỏ qua USB OTG Audio)!');
+    return;
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const an = ctx.createAnalyser(); an.fftSize = 8192; an.smoothingTimeConstant = 0.2;
     ctx.createMediaStreamSource(stream).connect(an);
-    fbState.stream = stream; fbState.ctx = ctx; fbState.analyser = an; fbState.active = true;
+    fbState.stream = stream; fbState.ctx = ctx; fbState.analyser = an; fbState.active = true; fbState.nativeMic = false;
+    fbState.sr = ctx.sampleRate; fbState.fftSize = an.fftSize;
     const n = an.frequencyBinCount;
     fbState.baseSum = new Float32Array(n); fbState.baseDb = new Float32Array(n).fill(-95);
     fbState.diffDb = new Float32Array(n); fbState.peakDiffDb = new Float32Array(n);
@@ -1424,6 +1446,16 @@ async function toggleFeedbackMic() {
     startBaselineLearn(); fbLoop();
   } catch (e) { toast('Không mở được Micro: ' + e.message); }
 }
+
+window.onAndroidMicFft = function(b64, sr, fftSize) {
+  if (!fbState.active || !fbState.nativeMic) return;
+  const binStr = atob(b64);
+  const n = binStr.length;
+  const raw = new Float32Array(n);
+  for (let i = 0; i < n; i++) raw[i] = binStr.charCodeAt(i) - 160;
+  fbState.sr = sr; fbState.fftSize = fftSize;
+  processFeedbackSpectrum(raw, sr, fftSize);
+};
 
 function startBaselineLearn() {
   if (!fbState.active) return;
@@ -1469,16 +1501,21 @@ async function cutFreqToAt2862(freqHz) {
 }
 
 function fbLoop() {
-  if (!fbState.active) return;
+  if (!fbState.active || fbState.nativeMic) return;
   const an = fbState.analyser, sr = fbState.ctx.sampleRate, n = an.frequencyBinCount;
   const raw = new Float32Array(n); an.getFloatFrequencyData(raw);
+  processFeedbackSpectrum(raw, sr, an.fftSize);
+  fbState.raf = requestAnimationFrame(fbLoop);
+}
+
+function processFeedbackSpectrum(raw, sr, fftSize) {
+  const n = raw.length;
   if (fbState.learnLeft > 0) {
-    // Wait until browser mic stream actually produces finite audio frames!
     let hasSignal = false;
-    for (let i = 10; i < 200; i++) if (isFinite(raw[i]) && raw[i] > -155) { hasSignal = true; break; }
-    if (!hasSignal) { fbState.raf = requestAnimationFrame(fbLoop); return; }
-    const bMinL = Math.max(4, Math.floor(fbState.minHz * an.fftSize / sr));
-    const bMaxL = Math.min(n - 20, Math.floor(16000 * an.fftSize / sr));
+    for (let i = 10; i < Math.min(200, n); i++) if (isFinite(raw[i]) && raw[i] > -155) { hasSignal = true; break; }
+    if (!hasSignal) return;
+    const bMinL = Math.max(4, Math.floor(fbState.minHz * fftSize / sr));
+    const bMaxL = Math.min(n - 20, Math.floor(16000 * fftSize / sr));
     for (let i = 0; i < n; i++) {
       const rDb = isFinite(raw[i]) ? raw[i] : -140;
       fbState.baseSum[i] += rDb;
@@ -1486,7 +1523,6 @@ function fbLoop() {
     }
     if (--fbState.learnLeft === 0) {
       for (let i = 0; i < n; i++) fbState.baseDb[i] = fbState.baseSum[i] / fbState.learnTotal + 2.5;
-      // AUTO-SET "Bắt đầu đo từ" = ambient noise peak + 6 dB (clamped -125..-25 dB)!
       const autoMinDb = Math.max(-125, Math.min(-25, Math.round(fbState.learnEnvPeak + 6)));
       fbState.minDb = autoMinDb;
       const sl = document.getElementById('fbMinDb');
@@ -1495,23 +1531,20 @@ function fbLoop() {
       fbState.hasBase = true;
       document.getElementById('fbSub').textContent = `✅ Đã học nền & tự đặt ngưỡng đo từ ${autoMinDb} dB! Nhích mic lên là khóa đỉnh ngay!`;
     }
-    fbState.raf = requestAnimationFrame(fbLoop); return;
+    return;
   }
   for (let i = 0; i < n; i++) {
     const rDb = isFinite(raw[i]) ? raw[i] : -160;
-    // Gate directly on the spectrum: below minDb -> dead flat 0 dB!
     const d = (rDb < fbState.minDb) ? 0 : Math.max(0, rDb - fbState.baseDb[i]);
     fbState.diffDb[i] = d;
-    // STRICT Peak Hold: yellow wave stays locked until user clicks [Thả đỉnh (Space)]!
     if (d > fbState.peakDiffDb[i]) fbState.peakDiffDb[i] = d;
   }
-  const bMin = Math.max(4, Math.floor(fbState.minHz * an.fftSize / sr));
-  const bMax = Math.min(n - 20, Math.floor(16000 * an.fftSize / sr));
+  const bMin = Math.max(4, Math.floor(fbState.minHz * fftSize / sr));
+  const bMax = Math.min(n - 20, Math.floor(16000 * fftSize / sr));
   let bestGain = 0, bestBin = -1, maxRawDb = -160;
   for (let b = bMin; b <= bMax; b++) {
     const rDb = isFinite(raw[b]) ? raw[b] : -160;
     if (rDb > maxRawDb) maxRawDb = rDb;
-    // Ignore quiet fan/ambient noise below user's minimum dB gate!
     if (rDb < fbState.minDb) continue;
     const d = fbState.diffDb[b];
     if (d < fbState.thr || d < fbState.diffDb[b - 1] || d < fbState.diffDb[b + 1]) continue;
@@ -1538,7 +1571,7 @@ function fbLoop() {
       live = true;
       const y0 = fbState.diffDb[bestBin - 1], y1 = fbState.diffDb[bestBin], y2 = fbState.diffDb[bestBin + 1];
       const den = y0 - 2 * y1 + y2, delta = Math.abs(den) > 1e-6 ? 0.5 * (y0 - y2) / den : 0;
-      const hz = Math.round(((bestBin + delta) * sr / an.fftSize) / 10) * 10;
+      const hz = Math.round(((bestBin + delta) * sr / fftSize) / 10) * 10;
       const freeze = document.getElementById('fbFreeze').checked;
       if (!freeze || fbState.frozenHz <= 0 || bestGain > fbState.frozenGain + 1 || Math.abs(hz - fbState.frozenHz) <= 25) {
         fbState.frozenHz = hz; if (bestGain > fbState.frozenGain || !freeze) fbState.frozenGain = bestGain;
@@ -1552,7 +1585,6 @@ function fbLoop() {
   fbState.isLive = live;
   if (!live && fbState.frozenHz > 0) document.getElementById('fbBigHz').className = 'fb-hz frozen';
   drawFbCanvas();
-  fbState.raf = requestAnimationFrame(fbLoop);
 }
 
 function drawFbCanvas() {
@@ -1586,8 +1618,8 @@ function drawFbCanvas() {
   g.save(); g.setLineDash([5, 4]); g.strokeStyle = 'rgba(239,68,68,.65)';
   g.beginPath(); g.moveTo(pL, yt); g.lineTo(pL + w, yt); g.stroke(); g.restore();
 
-  if (fbState.diffDb && fbState.ctx) {
-    const sr = fbState.ctx.sampleRate, fftN = fbState.analyser.fftSize, maxB = fbState.diffDb.length - 1;
+  if (fbState.diffDb && (fbState.ctx || fbState.nativeMic)) {
+    const sr = fbState.sr || 48000, fftN = fbState.fftSize || 8192, maxB = fbState.diffDb.length - 1;
     // Sample BOTH live cyan wave and frozen yellow peak-hold wave on the EXACT SAME 140 smooth points!
     const N = 140;
     const livePts = [], peakPts = [];
@@ -1977,6 +2009,9 @@ function sendDrc() {
   deb(() => sendAwbFrame(raw));
 }
 
+if (window.AndroidUsbHid) {
+  const bPc = document.getElementById('btnPcHid'); if (bPc) bPc.style.display = 'none';
+}
 buildSysMixerUi();
 initAllRangeFills();
 renderEqPills(); loadEqControls(); drawEqCanvas(); drawFbCanvas();

@@ -15,9 +15,15 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -48,6 +54,10 @@ public class MainActivity extends AppCompatActivity {
     private UsbEndpoint epIn, epOut;
     private volatile boolean reading = false;
     private ValueCallback<Uri[]> filePathCallback;
+
+    // Native Built-in Mic (bypasses Android USB Audio OTG routing automatically!)
+    private AudioRecord audioRecord;
+    private volatile boolean micRunning = false;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
@@ -124,7 +134,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.addJavascriptInterface(new AndroidUsbBridge(), "AndroidUsbHid");
-        // Runs 100% OFFLINE with full HTTPS origin for Phone Microphone & Native UsbManager HID!
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
     }
 
@@ -163,7 +172,6 @@ public class MainActivity extends AppCompatActivity {
 
         UsbDeviceConnection conn = usbManager.openDevice(dev);
         if (conn == null) return false;
-        // force = true detaches kernel HID driver cleanly on Android!
         if (!conn.claimInterface(hidIf, true)) {
             conn.close();
             return false;
@@ -215,8 +223,130 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ==================== NATIVE BUILT-IN PHONE MIC (FORCES TYPE_BUILTIN_MIC EVEN WITH OTG!) ====================
+    @SuppressLint("MissingPermission")
+    private synchronized String startNativeBuiltinMic() {
+        stopNativeBuiltinMic();
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);
+            return "Vui lòng cấp quyền Micro rồi bấm Bật Mic lại!";
+        }
+
+        final int SR = 48000;
+        final int FFT_N = 8192;
+        final int HOP = 2048; // ~42ms per update (~20 FPS)
+        int minBuf = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        int bufBytes = Math.max(minBuf, HOP * 4);
+
+        AudioRecord rec = null;
+        try {
+            rec = new AudioRecord(MediaRecorder.AudioSource.MIC, SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+        } catch (Exception e) {
+            return "Lỗi khởi tạo AudioRecord: " + e.getMessage();
+        }
+        if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+            return "Không khởi tạo được Micro điện thoại!";
+        }
+
+        // CRITICAL: Force Android to use the phone's BUILT-IN MIC even when OTG USB Audio (VID 1234:1229) is connected!
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            AudioDeviceInfo[] inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS);
+            for (AudioDeviceInfo dev : inputs) {
+                if (dev.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                    rec.setPreferredDevice(dev);
+                    break;
+                }
+            }
+        }
+
+        audioRecord = rec;
+        micRunning = true;
+        rec.startRecording();
+
+        new Thread(() -> {
+            short[] hopBuf = new short[HOP];
+            double[] ring = new double[FFT_N];
+            double[] hann = new double[FFT_N];
+            for (int i = 0; i < FFT_N; i++) hann[i] = 0.5 * (1.0 - Math.cos(2.0 * Math.PI * i / (FFT_N - 1)));
+            double[] re = new double[FFT_N];
+            double[] im = new double[FFT_N];
+            final int outBins = 2800; // Covers 0 .. 16,400 Hz at 48kHz / 8192 FFT!
+            byte[] packed = new byte[outBins];
+            int ringPos = 0;
+            final double norm = 2.0 / (FFT_N * 0.5);
+
+            while (micRunning && audioRecord != null) {
+                int got = audioRecord.read(hopBuf, 0, HOP);
+                if (got <= 0) continue;
+                for (int i = 0; i < got; i++) {
+                    ring[ringPos] = hopBuf[i] / 32768.0;
+                    ringPos = (ringPos + 1) & (FFT_N - 1);
+                }
+                for (int i = 0; i < FFT_N; i++) {
+                    re[i] = ring[(ringPos + i) & (FFT_N - 1)] * hann[i];
+                    im[i] = 0.0;
+                }
+                fftRadix2(re, im);
+                for (int i = 0; i < outBins; i++) {
+                    double mag = Math.sqrt(re[i] * re[i] + im[i] * im[i]) * norm;
+                    double db = 20.0 * Math.log10(Math.max(1e-8, mag));
+                    int v = (int) Math.round(db + 160.0);
+                    if (v < 0) v = 0; else if (v > 160) v = 160;
+                    packed[i] = (byte) v;
+                }
+                final String b64 = Base64.encodeToString(packed, Base64.NO_WRAP);
+                runOnUiThread(() -> webView.evaluateJavascript("window.onAndroidMicFft && window.onAndroidMicFft('" + b64 + "',48000,8192)", null));
+            }
+        }, "SoniMax-BuiltinMic-FFT").start();
+
+        return "OK";
+    }
+
+    private synchronized void stopNativeBuiltinMic() {
+        micRunning = false;
+        if (audioRecord != null) {
+            try { audioRecord.stop(); } catch (Exception ignored) {}
+            try { audioRecord.release(); } catch (Exception ignored) {}
+            audioRecord = null;
+        }
+    }
+
+    private static void fftRadix2(double[] re, double[] im) {
+        int n = re.length;
+        int j = 0;
+        for (int i = 1; i < n; i++) {
+            int bit = n >> 1;
+            while ((j & bit) != 0) { j ^= bit; bit >>= 1; }
+            j ^= bit;
+            if (i < j) {
+                double tr = re[i]; re[i] = re[j]; re[j] = tr;
+                double ti = im[i]; im[i] = im[j]; im[j] = ti;
+            }
+        }
+        for (int len = 2; len <= n; len <<= 1) {
+            double ang = -2.0 * Math.PI / len;
+            double wlenR = Math.cos(ang), wlenI = Math.sin(ang);
+            for (int i = 0; i < n; i += len) {
+                double wr = 1.0, wi = 0.0;
+                int half = len >> 1;
+                for (int k = 0; k < half; k++) {
+                    int u = i + k, v = u + half;
+                    double vr = re[v] * wr - im[v] * wi;
+                    double vi = re[v] * wi + im[v] * wr;
+                    re[v] = re[u] - vr; im[v] = im[u] - vi;
+                    re[u] += vr;       im[u] += vi;
+                    double nwr = wr * wlenR - wi * wlenI;
+                    wi = wr * wlenI + wi * wlenR;
+                    wr = nwr;
+                }
+            }
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        stopNativeBuiltinMic();
         closeUsbHidDevice();
         try { unregisterReceiver(usbReceiver); } catch (Exception ignored) {}
         super.onDestroy();
@@ -245,7 +375,6 @@ public class MainActivity extends AppCompatActivity {
             if (epOut != null) {
                 usbConn.bulkTransfer(epOut, data, data.length, 250);
             } else if (usbIface != null) {
-                // HID Class SET_REPORT (Output Report 0) fallback
                 usbConn.controlTransfer(0x21, 0x09, 0x0200, usbIface.getId(), data, data.length, 250);
             }
         }
@@ -253,6 +382,16 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void disconnect() {
             closeUsbHidDevice();
+        }
+
+        @JavascriptInterface
+        public String startBuiltinMic() {
+            return startNativeBuiltinMic();
+        }
+
+        @JavascriptInterface
+        public void stopBuiltinMic() {
+            stopNativeBuiltinMic();
         }
     }
 }
