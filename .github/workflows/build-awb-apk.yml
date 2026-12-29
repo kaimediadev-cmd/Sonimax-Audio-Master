@@ -23,13 +23,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 34 & Build Tools
+      - name: Accept Android SDK Licenses
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" || true
+          fi
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -38,16 +38,23 @@ jobs:
 
       - name: Build Debug APK (Signed & Ready to Install)
         working-directory: SoniMax_AWB_Android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon > ../build_log.txt 2>&1
+          RC=$?
+          tail -n 60 ../build_log.txt
+          exit $RC
+
+      - name: Publish Debug Log on Failure
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: awb-apk-debug-log
+          name: Build Debug Log
+          files: build_log.txt
 
       - name: Rename APK
         run: cp SoniMax_AWB_Android/app/build/outputs/apk/debug/app-debug.apk SoniMax_AWB_Studio.apk
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SoniMax_AWB_Studio_APK
-          path: SoniMax_AWB_Studio.apk
 
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
