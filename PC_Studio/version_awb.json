@@ -1,5 +1,5 @@
 {
-  "version": "2.0.2",
+  "version": "2.0.3",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/PC_Studio/SoniMax_AWB_Studio.exe",
-  "changelog": "Fix dứt điểm lỗi lặp hỏi cập nhật trên mạng chậm (nâng timeout tải 50MB từ 12 giây lên 5 phút + chờ tiến trình cũ tắt hẳn trước khi ghi đè)."
+  "changelog": "Fix lỗi PC USB-HID nhận dữ liệu từ mạch AT2862E (đọc/ghi mượt 100%), đổi nhãn hiển thị chuẩn PC USB-HID Type-C và làm sạch hoàn toàn thông báo."
 }
