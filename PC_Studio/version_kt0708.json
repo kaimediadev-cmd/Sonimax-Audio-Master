@@ -1,6 +1,6 @@
 {
   "app": "SoniMax_KT0708E_Studio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "download_url": "https://github.com/kaimediadev-cmd/Sonimax-Audio-Master/raw/main/PC_Studio/SoniMax_KT0708E_Studio.exe",
-  "changelog": "v2.0.0: SoniMaxKtGuard C++ Native x64, Auto-Update độc lập, CPU Guard 88%/90%, File .C/.BIN & Khôi phục gốc."
+  "changelog": "v2.1.0: Sửa triệt để bật/tắt Echo & Reverb ăn tức thì (giữ chuẩn Max_Delay), sửa đủ 23B Howling & 11B AVC, sửa Volume 2-byte, thêm hàng đợi UART chống xung đột gói."
 }
