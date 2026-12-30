@@ -1,5 +1,5 @@
 {
-  "version": "2.1.3",
+  "version": "2.1.4",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/PC_Studio/SoniMax_KT0708E_Studio.exe",
-  "changelog": "Fix chuẩn 100% khung mật khẩu CMD 0xFD giống hệt KT0708E V1.5.4 (gửi đúng độ dài 4 byte LEN=0x07, không đệm 0x00) — tự mở khóa mật khẩu 1688 & đọc FULL thông số ngay khi kết nối!"
+  "changelog": "Fix dứt điểm lỗi lặp hỏi cập nhật (nâng timeout tải 50MB từ 12 giây lên 5 phút, chờ tắt hẳn tiến trình cũ trước khi ghi đè) + giữ nguyên bản vá chuẩn mật khẩu CMD 0xFD & đọc FULL mạch KT0708E."
 }
