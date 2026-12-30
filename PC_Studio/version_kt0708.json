@@ -1,5 +1,5 @@
 {
-  "version": "2.1.4",
+  "version": "2.1.5",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/PC_Studio/SoniMax_KT0708E_Studio.exe",
-  "changelog": "Fix dứt điểm lỗi lặp hỏi cập nhật (nâng timeout tải 50MB từ 12 giây lên 5 phút, chờ tắt hẳn tiến trình cũ trước khi ghi đè) + giữ nguyên bản vá chuẩn mật khẩu CMD 0xFD & đọc FULL mạch KT0708E."
+  "changelog": "Fix chuẩn tính năng tự lưu Flash của KT0708E giống hệt phần mềm hãng V1.5.4: luôn gửi gói đầy đủ khi bật/tắt Echo/Reverb/Effect/NoiseGate, tắt mặc định poll CPU liên tục để không cản bộ hẹn giờ tự lưu Flash của mạch, nâng cấp nút Lưu Flash sang chuẩn CMD 0xF5."
 }
