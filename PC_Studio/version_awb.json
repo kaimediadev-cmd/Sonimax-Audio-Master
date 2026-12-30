@@ -1,5 +1,5 @@
 {
-  "version": "2.0.5",
+  "version": "2.0.6",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/PC_Studio/SoniMax_AWB_Studio.exe",
-  "changelog": "Tự động chuyển & khóa mặc định chỉnh/lưu tại Group 1 khi kết nối mạch AT2862E (chống chỉnh nhầm Group 0 không lưu) + hiển thị gọn duy nhất Group 1."
+  "changelog": "Giữ nguyên đúng Group đang chạy của mạch (mạch chạy Group 0 giữ nguyên 0, chạy Group 1 giữ nguyên 1) và chỉ hiển thị 1 Group duy nhất đang hoạt động."
 }
