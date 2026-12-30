@@ -1,6 +1,5 @@
 {
-  "app": "SoniMax_KT0708E_Studio",
-  "version": "2.1.1",
-  "download_url": "https://github.com/kaimediadev-cmd/Sonimax-Audio-Master/raw/main/PC_Studio/SoniMax_KT0708E_Studio.exe",
-  "changelog": "v2.1.0: Sửa triệt để bật/tắt Echo & Reverb ăn tức thì (giữ chuẩn Max_Delay), sửa đủ 23B Howling & 11B AVC, sửa Volume 2-byte, thêm hàng đợi UART chống xung đột gói."
+  "version": "2.1.2",
+  "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/PC_Studio/SoniMax_KT0708E_Studio.exe",
+  "changelog": "Fix 100% chuẩn giao thức KT0708E v2.0: Mở khóa mật khẩu UART đúng chuẩn CMD 0xFD (8 byte), Tự động đọc FULL 9 nhóm EQ + Echo/Reverb/Vol/Howling/NoiseGate ngay khi kết nối, Fix nút bật/tắt Echo & Reverb (gói 1-byte LEN=0x04), Fix Volume [val,0] & NoiseGate CMD 0x96."
 }
