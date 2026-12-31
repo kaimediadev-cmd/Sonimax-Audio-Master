@@ -173,6 +173,9 @@ public class MainActivity extends AppCompatActivity {
             public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 filePathCallback = cb;
                 Intent intent = params.createIntent();
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
                 try {
                     startActivityForResult(intent, REQ_FILE_CHOOSER);
                 } catch (Exception e) {
@@ -319,7 +322,16 @@ public class MainActivity extends AppCompatActivity {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_FILE_CHOOSER && filePathCallback != null) {
-            Uri[] uris = WebChromeClient.FileChooserParams.parseResult(res, data);
+            Uri[] uris = null;
+            if (res == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    uris = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) uris[i] = clip.getItemAt(i).getUri();
+                } else {
+                    uris = WebChromeClient.FileChooserParams.parseResult(res, data);
+                }
+            }
             filePathCallback.onReceiveValue(uris);
             filePathCallback = null;
         }
