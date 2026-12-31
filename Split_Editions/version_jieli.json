@@ -1,7 +1,7 @@
 {
   "status": "ok",
-  "version": "2026.3.3.1",
+  "version": "2026.4.0.0",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/Split_Editions/JieLi/SoniMax_JieLi_Master.exe",
-  "changelog": "SoniMax JieLi Master (AC695N/AC696N .ufw + KT0708) - Bản tách độc lập kèm SoniMaxJieLiGuard.dll.",
+  "changelog": "SoniMax JieLi Master v2026.4.0.0 (Pro Dark Studio):\n- Giao diện WebView2 Pro Dark Studio hoàn toàn mới (Màn hình chính, Màn hình khởi động & Đăng nhập chuẩn 2 cột).\n- Tối ưu ô nhập liệu tiếng Việt có dấu rõ nét, hiển thị icon chuẩn trên Taskbar.\n- Vá bảo mật xác thực bản quyền Fail-Closed & HWID Native C++ chuẩn xác.",
   "required": false
 }

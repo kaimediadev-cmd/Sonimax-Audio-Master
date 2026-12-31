@@ -1,7 +1,7 @@
 {
   "status": "ok",
-  "version": "2026.3.3.1",
+  "version": "2026.4.0.0",
   "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/Split_Editions/JX5918/SoniMax_JX5918_Master.exe",
-  "changelog": "SoniMax JX5918 Master (Bluetrum .upd + 5 Group 2026) - Bản tách độc lập kèm SoniMaxJxGuard.dll.",
+  "changelog": "SoniMax JX5918 Master v2026.4.0.0 (Pro Dark Studio):\n- Giao diện WebView2 Pro Dark Studio hoàn toàn mới (Màn hình chính, Trạm Cứu Hộ ROM, Kho ROM Chung, Đổi Số Group, Đăng nhập & Khởi động).\n- Vá hoàn chỉnh Convert ROM .BIN → .UPD nạp USB 100% chuẩn hãng (đúng độ dài XRES, tái tạo đủ bảng CRC16 s50 & ~CRC32 s74, ghép đuôi LVL 811KB).\n- Vá bảo mật xác thực bản quyền Fail-Closed & HWID Native C++ chuẩn xác.",
   "required": false
 }

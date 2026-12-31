@@ -1,7 +1,7 @@
 ﻿{
   "status": "success",
-  "version": "2026.3.3.1",
-  "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/SoniMax_AudioMaster_2026_Enterprise.zip",
-  "changelog": "Vá lỗi & hoàn thiện bản 3.3.0 (2026.3.3):\n- Bổ sung hộp thoại mời Đại lý đặt đúng tên Model mạch ngay sau khi hút ROM mới (có bộ lọc tên chuẩn & gợi ý tự động theo dấu vân tay mạch).\n- Hoàn thiện Kho ROM Dự Phòng SoniMax: sửa lỗi hiển thị sau khi xóa ROM (cập nhật bảng tức thì), thêm nút Đổi tên & cột Người góp cho Admin.\n- Tối ưu lời chào mừng & thông báo đóng góp ROM thân thiện, dễ hiểu.",
+  "version": "2026.4.0.0",
+  "download_url": "https://raw.githubusercontent.com/kaimediadev-cmd/Sonimax-Audio-Master/main/SoniMaxAudioMaster.exe",
+  "changelog": "NÂNG CẤP LỚN PRO DARK STUDIO 2026 (Tách 2 bản chuyên dụng):\n- SoniMax Audio Master đã nâng cấp và tách thành 2 phần mềm độc lập: SoniMax JX5918 Master (Bluetrum) & SoniMax JieLi Master (AC69xx).\n- Tự động chuyển sang SoniMax Launcher siêu nhẹ (238 KB) giúp tải & mở trực tiếp từng bản + tạo sẵn 2 shortcut ngoài Desktop.\n- Giao diện WebView2 Pro Dark Studio hoàn toàn mới, màn hình khởi động & đăng nhập hiện đại, bảo mật HWID gốc.",
   "required": false
 }
